@@ -284,18 +284,19 @@ a { text-decoration: none; }
 .step-btn:disabled { color: #c6cfdc; box-shadow: none; background: var(--fill); cursor: not-allowed; }
 .step-val { min-width: 44px; text-align: center; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
 
-.boxes { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; }
+.boxes { display: grid; grid-template-columns: repeat(auto-fill, minmax(256px, 1fr)); gap: 8px; }
 .box-row { display: flex; gap: 6px; }
-.box-row input {
+.box-row input, .box-row select {
   flex: 1; height: 36px; padding: 0 12px;
   border: 1.5px solid var(--line); border-radius: 9px;
   font-size: 13.5px; color: var(--text); background: #fff;
   transition: all .2s;
 }
-.box-row input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(79,125,249,.1); }
+.box-row input:focus, .box-row select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(79,125,249,.1); }
 .box-row input:disabled { background: var(--fill); color: var(--text-3); }
 .box-row .box-code { flex: 0 0 64px; width: 64px; padding: 0 6px; text-align: center; font-weight: 700; color: var(--accent-deep); }
 .box-row .box-code::placeholder { font-weight: 400; color: var(--text-3); }
+.box-row .box-date { flex: 0 0 84px; width: 84px; padding: 0 6px; font-size: 12.5px; color: var(--text-2); }
 
 /* 文件管理 */
 .filter-bar {
@@ -390,6 +391,16 @@ table.data-table {
 .config-row { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; }
 .config-row:last-child { margin-bottom: 0; }
 .config-row label { width: 64px; font-size: 13px; color: var(--text-2); font-weight: 600; flex: none; }
+
+/* 标签样式表单 */
+.cfg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px 18px; }
+.cfg-field label { display: block; font-size: 12.5px; font-weight: 600; color: var(--text-2); margin-bottom: 6px; }
+.cfg-field input, .cfg-field select {
+  width: 100%; height: 38px; padding: 0 12px; box-sizing: border-box;
+  border: 1.5px solid var(--line); border-radius: 9px;
+  font-size: 13.5px; color: var(--text); background: #fff; transition: all .2s;
+}
+.cfg-field input:focus, .cfg-field select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(79,125,249,.1); }
 .config-row input[type="text"], .config-row input:not([type]) { flex: 1; height: 38px; padding: 0 12px; border: 1.5px solid var(--line); border-radius: 9px; font-size: 14px; background: #fff; }
 .config-row select { width: 120px; height: 38px; }
 .color-row { display: flex; gap: 16px; flex-wrap: wrap; padding-left: 74px; }
@@ -473,6 +484,19 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
 .form-group .input { width: 100%; height: 42px; padding: 0 14px; border: 1.5px solid var(--line); border-radius: 10px; font-size: 14px; background: #fff; box-sizing: border-box; transition: border-color .15s; }
 .form-group .input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(79,125,249,.12); }
 .modal-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 24px 20px; }
+
+/* 上传区：选择文件 / 上传文件夹 */
+.upload-actions { display: flex; gap: 10px; justify-content: center; margin-top: 12px; }
+.upload-actions .btn { pointer-events: auto; }
+.file-dir { color: var(--text-3); }
+
+/* 文件预览弹窗 */
+.file-modal-card { max-width: 940px; width: 100%; max-height: 90vh; display: flex; flex-direction: column; }
+.file-modal-body { min-height: 120px; max-height: 64vh; overflow: auto; font-size: 13.5px; line-height: 1.75; color: var(--text); }
+.file-modal-body pre { white-space: pre-wrap; word-break: break-word; margin: 0; font-family: inherit; }
+.file-modal-body .fnote { margin-top: 12px; font-size: 12px; color: var(--text-3); background: var(--fill); border-radius: 8px; padding: 8px 10px; }
+.file-modal-body img { display: block; max-width: 100%; margin: 0 auto; border-radius: 8px; }
+.file-modal-body .fw-loading { color: var(--text-3); padding: 20px 0; text-align: center; }
 </style>
 </head>
 <body>
@@ -589,9 +613,14 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
         <div id="fileList"></div>
         <div class="upload-zone" id="upZone">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-          <p>点击或拖拽文件到此处上传</p>
-          <div class="hint">支持图片、PDF、Word、Excel、PPT、文本等格式</div>
+          <p>点击或拖拽文件 / 文件夹到此处上传</p>
+          <div class="hint">支持图片、PDF、Word、Excel、PPT、文本等格式；上传文件夹会保留目录层级 · <span id="upLimitHint">单个文件最大 100 MB</span></div>
+          <div class="upload-actions">
+            <button type="button" class="btn btn-ghost btn-sm" id="upPickFiles">选择文件</button>
+            <button type="button" class="btn btn-primary btn-sm" id="upPickDir">上传文件夹</button>
+          </div>
           <input id="upInput" type="file" multiple style="display:none">
+          <input id="upDirInput" type="file" webkitdirectory directory multiple style="display:none">
         </div>
       </section>
 
@@ -602,7 +631,7 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
             <svg viewBox="0 0 24 24" fill="none" stroke="var(--accent-deep)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:19px;height:19px"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
             柜体配置
           </h3>
-          <p class="card-sub">设置柜子数量，为每个柜子选择「对开 / 单开」及每层档案盒颜色。保存后 APP 三维场景会按新配置刷新。新增柜子默认为空（备用），删除柜子会同时删除其下已上传的文件。</p>
+          <p class="card-sub">设置柜子数量，为每个柜子选择「对开 / 单开」及每层档案盒颜色。每层颜色就是档案盒标签上的粉色（默认取实拍照片的浅粉 <code>#E6B8B8</code>），三维场景会由它派生出深、中、浅三档。保存后 APP 三维场景会按新配置刷新。新增柜子默认为空（备用），删除柜子会同时删除其下已上传的文件。</p>
           <div class="config-toolbar">
             <label>柜子数量</label>
             <input id="cfgCount" type="number" min="1" max="20" class="input" style="width:100px">
@@ -617,6 +646,29 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
             <span class="err-text" id="cfgMsg" style="margin:0"></span>
           </div>
         </div>
+
+        <div class="card" style="margin-top:18px">
+          <h3>
+            <svg viewBox="0 0 24 24" fill="none" stroke="var(--accent-deep)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:19px;height:19px"><path d="M4 7V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2"/><rect x="3" y="7" width="18" height="14" rx="2"/><path d="M8 12h8M8 16h5"/></svg>
+            档案盒标签样式
+          </h3>
+          <p class="card-sub">档案盒正面标签上的可改文字：编号 / 档案日期的小标题、底部的部门与班组。保存后 APP 三维场景会自动刷新。<br>标签顶部的单位 logo 与单位名称是固定资源（图片 <code>www/img/logo.png</code>），后台不可更改；「档案日期」的年份或「永久」在「目录管理」页逐个档案盒选择；每层档案盒的粉色在柜体配置里按层设置。</p>
+          <div class="cfg-grid">
+            <div class="cfg-field"><label>编号小标题</label><input type="text" id="lcCodeLabel" maxlength="40" placeholder="编 号"></div>
+            <div class="cfg-field"><label>档案日期小标题</label><input type="text" id="lcDateLabel" maxlength="40" placeholder="档案日期"></div>
+            <div class="cfg-field"><label>选「永久」时显示</label><input type="text" id="lcPermanentText" maxlength="40" placeholder="永久"></div>
+            <div class="cfg-field"><label>部门</label><input type="text" id="lcDepartment" maxlength="40" placeholder="运行检修部"></div>
+            <div class="cfg-field"><label>班组</label><input type="text" id="lcTeam" maxlength="40" placeholder="检修班"></div>
+          </div>
+          <div style="margin-top:18px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+            <button id="lcSave" class="btn btn-primary">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
+              保存标签样式
+            </button>
+            <button id="lcDefault" class="btn btn-ghost">填入默认文案</button>
+            <span class="err-text" id="lcMsg" style="margin:0"></span>
+          </div>
+        </div>
       </section>
 
       <!-- 名称导入 -->
@@ -626,7 +678,7 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
             <svg viewBox="0 0 24 24" fill="none" stroke="var(--accent-deep)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:19px;height:19px"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
             文档名称批量导入
           </h3>
-          <p class="card-sub">按模板导入：先「下载模板」得到 CSV，用 Excel 填写每行的「文档编号」与「台账名称」后保存为 CSV，再「选择 CSV 上传导入」；也可「导出 CSV」保存当前目录。<br>格式：<code>柜号,层号,序号,文档编号,台账名称</code>，层号 1=第 1 层（最上层），序号 1=每个柜每层从左到右第 1 个，编号留空时三维场景按序号显示。兼容旧版四列 <code>柜号,层号,序号,台账名称</code> 模板。</p>
+          <p class="card-sub">按模板导入：先「下载模板」得到 CSV，用 Excel 填写每行的「文档编号」「台账名称」「档案日期」后保存为 CSV，再「选择 CSV 上传导入」；也可「导出 CSV」保存当前目录。<br>格式：<code>柜号,层号,序号,文档编号,台账名称,档案日期</code>，层号 1=第 1 层（最上层），序号 1=每个柜每层从左到右第 1 个，编号留空时三维场景按序号显示；档案日期填 4 位年份（如 2026）或「永久」，留空表示不显示。兼容旧版五列 <code>柜号,层号,序号,文档编号,台账名称</code> 与四列 <code>柜号,层号,序号,台账名称</code> 模板。</p>
           <div style="display:flex;gap:10px;flex-wrap:wrap">
             <button id="tplBtn" class="btn btn-primary">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
@@ -739,12 +791,31 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
   </div>
 </div>
 
+<!-- 文件预览弹窗（Word / 文本 / 图片 / PDF） -->
+<div class="modal-overlay" id="fileModal">
+  <div class="modal-card file-modal-card">
+    <div class="modal-head">
+      <h3 id="fileModalTitle">文件预览</h3>
+      <button class="modal-close" id="fileModalClose">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div id="fileModalBody" class="file-modal-body"></div>
+    </div>
+    <div class="modal-foot">
+      <a class="btn btn-ghost" id="fileModalDownload" href="#" download>下载查看</a>
+      <button class="btn btn-primary" id="fileModalOk">关闭</button>
+    </div>
+  </div>
+</div>
+
 <script>
 (function () {
   'use strict';
   var TOKEN_KEY = 'taizhang_admin_token';
   var token = localStorage.getItem(TOKEN_KEY) || '';
   var me = null, catalog = null, curCab = 0, curTab = 'dir';
+  // 每层台账数量上限，需与 backend/config.py 的 MAX_BOXES_PER_SHELF 保持一致
+  var MAX_PER_SHELF = 60;
   var forcePwd = false; // 首次登录强制修改初始密码，未完成前禁止使用后台
   var $ = function (s) { return document.querySelector(s); };
 
@@ -777,6 +848,14 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
         var data = null;
         try { data = text ? JSON.parse(text) : {}; } catch (e) { data = {}; }
         if (!res.ok) { var err = new Error(data.error || ('HTTP ' + res.status)); err.status = res.status; throw err; }
+        // 后端业务失败统一走 HTTP 200 + {"ok": false, "error": ...}：
+        // 这里必须当作失败抛出，否则上传失败也会被当成成功（“没上传成功却提示成功”）
+        if (data && data.ok === false) {
+          var be = new Error(data.error || '操作失败');
+          be.status = res.status;
+          be.businessError = true;
+          throw be;
+        }
         return data;
       });
     });
@@ -825,6 +904,7 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
     $('#configTab').style.display = (me.role === 'editor' || me.role === 'admin') ? '' : 'none';
     switchTab(curTab);
     renderDir();
+    loadUploadLimits();
   }
   function roleName(r) { return { viewer: '只读用户', editor: '编辑', admin: '管理员' }[r] || r; }
 
@@ -914,17 +994,19 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
       html += '<div class="shelf"><div class="shelf-head">' +
         '<span class="layer-badge">' + (d + 1) + '</span>' +
         '<b>第 ' + (d + 1) + ' 层</b>' +
-        '<span class="count">共 ' + count + ' 个台账（最多 40）</span>' +
+        '<span class="count">共 ' + count + ' 个台账（最多 ' + MAX_PER_SHELF + '）</span>' +
         '<div class="stepper">' +
         '<button class="step-btn" data-act="dec" data-si="' + si + '"' + (count <= 1 ? ' disabled' : '') + '>−</button>' +
         '<span class="step-val">' + count + '</span>' +
-        '<button class="step-btn" data-act="inc" data-si="' + si + '"' + (count >= 40 ? ' disabled' : '') + '>+</button>' +
+        '<button class="step-btn" data-act="inc" data-si="' + si + '"' + (count >= MAX_PER_SHELF ? ' disabled' : '') + '>+</button>' +
         '</div></div><div class="boxes">';
       var shelfCodes = (cab.codes && cab.codes[si]) || [];
+      var shelfDates = (cab.dates && cab.dates[si]) || [];
       shelf.forEach(function (name, bi) {
         var code = (shelfCodes[bi] || '');
         var defCode = bi + 1 < 10 ? '0' + (bi + 1) : '' + (bi + 1);
-        html += '<div class="box-row"><input class="box-code" data-si="' + si + '" data-bi="' + bi + '" maxlength="64" placeholder="' + defCode + '" title="文档编号（留空按序号显示）" value="' + esc(code) + '"><input class="box-name" data-si="' + si + '" data-bi="' + bi + '" maxlength="40" value="' + esc(name) + '"></div>';
+        var date = (shelfDates[bi] || '');
+        html += '<div class="box-row"><input class="box-code" data-si="' + si + '" data-bi="' + bi + '" maxlength="64" placeholder="' + defCode + '" title="文档编号（留空按序号显示）" value="' + esc(code) + '"><input class="box-name" data-si="' + si + '" data-bi="' + bi + '" maxlength="40" value="' + esc(name) + '"><select class="box-date" data-si="' + si + '" data-bi="' + bi + '" title="档案日期（年份或永久）">' + dateOptionsHtml(date) + '</select></div>';
       });
       html += '</div></div>';
     }
@@ -948,10 +1030,32 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
     });
     $('#saveAllBtn').style.display = (me.role === 'editor' || me.role === 'admin') ? '' : 'none';
   }
+  /* 档案日期下拉：未填写 / 永久 / 年份（含当前年份前后若干年） */
+  function dateYearRange() {
+    var y = new Date().getFullYear();
+    var out = [];
+    for (var v = y - 10; v <= y + 20; v++) out.push(String(v));
+    return out;
+  }
+  function dateOptionsHtml(cur) {
+    cur = String(cur || '').trim();
+    var html = '<option value=""' + (cur === '' ? ' selected' : '') + '>未填写</option>' +
+      '<option value="永久"' + (cur === '永久' ? ' selected' : '') + '>永久</option>';
+    var years = dateYearRange();
+    // 兼容导入的其它年份：不在候选范围内时补一个选项，避免下拉丢失原值
+    if (cur && cur !== '永久' && years.indexOf(cur) < 0) years = [cur].concat(years);
+    years.forEach(function (v) {
+      html += '<option value="' + esc(v) + '"' + (cur === v ? ' selected' : '') + '>' + esc(v) + ' 年</option>';
+    });
+    return html;
+  }
+
   function saveAll() {
     var shelves = catalog[curCab].shelves.map(function (s) { return s.slice(); });
     var codes = shelves.map(function (s) { return s.map(function () { return ''; }); });
     if (catalog[curCab].codes) codes = catalog[curCab].codes.map(function (s) { return s.slice(); });
+    var dates = shelves.map(function (s) { return s.map(function () { return ''; }); });
+    if (catalog[curCab].dates) dates = catalog[curCab].dates.map(function (s) { return s.slice(); });
     document.querySelectorAll('#shelves .box-name').forEach(function (inp) {
       var si = Number(inp.dataset.si), bi = Number(inp.dataset.bi);
       if (shelves[si] && shelves[si][bi] != null) shelves[si][bi] = inp.value.trim() || '备用';
@@ -960,10 +1064,14 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
       var si = Number(inp.dataset.si), bi = Number(inp.dataset.bi);
       if (codes[si] && codes[si][bi] != null) codes[si][bi] = inp.value.trim();
     });
-    api('POST', '/api/update-catalog', { cabinetId: curCab, shelves: shelves, codes: codes }).then(function (r) {
+    document.querySelectorAll('#shelves .box-date').forEach(function (sel) {
+      var si = Number(sel.dataset.si), bi = Number(sel.dataset.bi);
+      if (dates[si] && dates[si][bi] != null) dates[si][bi] = sel.value;
+    });
+    api('POST', '/api/update-catalog', { cabinetId: curCab, shelves: shelves, codes: codes, dates: dates }).then(function (r) {
       catalog = r.cabinets;
       renderDir();
-      toast('已保存全部名称与编号');
+      toast('已保存全部名称、编号与档案日期');
     }).catch(function (e) { toast('保存失败：' + e.message, 'err'); });
   }
 
@@ -1016,17 +1124,26 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
       }
       list.innerHTML = files.map(function (f) {
         var k = fileKind(f);
+        var rel = f.relativePath || '';
+        var dir = rel && rel.indexOf('/') >= 0 ? rel.slice(0, rel.lastIndexOf('/')) : '';
         return '<div class="file-row">' +
           '<div class="file-icon ' + k + '">' + fileIconSvg(k) + '</div>' +
           '<div class="file-info"><div class="file-name">' + esc(f.originalName) + '</div>' +
-          '<div class="file-meta">' + fmt(f.size) + '</div></div>' +
+          '<div class="file-meta">' + (dir ? '<span class="file-dir" title="' + esc(rel) + '">' + esc(dir) + ' / </span>' : '') + fmt(f.size) + '</div></div>' +
           '<div class="file-actions">' +
-          '<a class="btn btn-ghost btn-sm" href="' + esc(f.previewUrl || f.url) + '" target="_blank" rel="noopener">查看</a>' +
+          '<button class="btn btn-ghost btn-sm vw" data-id="' + f.id + '">预览</button>' +
           (f.downloadable
             ? '<a class="btn btn-ghost btn-sm" href="' + esc(f.url) + '" download="' + esc(f.originalName) + '">下载</a>'
             : '<span class="role-badge role-viewer" title="只读用户仅可预览">仅预览</span>') +
           '<button class="btn btn-danger btn-sm del" data-id="' + f.id + '">删除</button></div></div>';
       }).join('');
+      list.querySelectorAll('.vw').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var id = Number(btn.dataset.id);
+          var f = files.find(function (x) { return x.id === id; });
+          if (f) openFilePreview(f);
+        });
+      });
       list.querySelectorAll('.del').forEach(function (btn) {
         btn.addEventListener('click', function () {
           if (!confirm('确定删除该文件？')) return;
@@ -1038,34 +1155,182 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
       });
     }).catch(function (e) { toast('加载文件失败：' + e.message, 'err'); });
   }
-  function uploadFiles(files) {
+  /* ---------- 上传（支持多文件 / 整个文件夹 / 大文件流式） ---------- */
+  var maxUploadBytes = 100 * 1024 * 1024; // 登录后由 /api/files/limits 校正
+
+  function loadUploadLimits() {
+    api('GET', '/api/files/limits').then(function (r) {
+      if (r && r.maxUploadBytes) {
+        maxUploadBytes = r.maxUploadBytes;
+        var hint = $('#upLimitHint');
+        if (hint) hint.textContent = '单个文件最大 ' + (r.maxUploadMB || 100) + ' MB';
+      }
+    }).catch(function () {});
+  }
+
+  // 大文件走原始字节流式上传：不 base64 膨胀、服务端边收边写盘
+  function uploadRaw(ent, b) {
+    var q = '/api/files/raw?cabinetId=' + b.cabinetId + '&shelf=' + b.shelf + '&slot=' + b.slot +
+      '&name=' + encodeURIComponent(ent.file.name) +
+      '&rel=' + encodeURIComponent(ent.rel || '') +
+      '&mime=' + encodeURIComponent(ent.file.type || 'application/octet-stream');
+    return fetch(q, {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/octet-stream' },
+      body: ent.file
+    }).then(function (res) {
+      return res.text().then(function (text) {
+        var data = null;
+        try { data = text ? JSON.parse(text) : {}; } catch (e) { data = {}; }
+        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+        if (data && data.ok === false) throw new Error(data.error || '上传失败');
+        return data;
+      });
+    });
+  }
+
+  function uploadEntries(entries) {
     var b = currentBox();
-    var idx = 0, ok = 0, fail = 0;
-    function next() {
-      if (idx >= files.length) {
+    var total = entries.length;
+    if (!total) return;
+    var idx = 0, ok = 0, skipped = 0, fails = [];
+    function refresh() {
+      if (ok) {
         api('GET', '/api/catalog').then(function (r) {
           catalog = r.cabinets;
           fillSlotOptions();
           renderStats();
-        }).catch(function () {});
-        if (fail) toast('上传完成：成功 ' + ok + ' 个，失败 ' + fail + ' 个', 'warn');
-        else toast('成功上传 ' + ok + ' 个文件');
+        }).catch(function () { loadFiles(); });
+      } else {
+        loadFiles();
+      }
+    }
+    function finish() {
+      refresh();
+      if (!fails.length) {
+        toast('成功上传 ' + ok + ' 个文件' + (skipped ? '（跳过 ' + skipped + ' 个空文件）' : ''));
+      } else {
+        var first = fails[0];
+        toast('上传完成：成功 ' + ok + ' 个，失败 ' + fails.length + ' 个 · ' + first + (fails.length > 1 ? ' 等' : ''), 'err');
+        if (window.console) console.warn('[上传失败明细]', fails);
+      }
+    }
+    function next() {
+      if (idx >= total) { finish(); return; }
+      var ent = entries[idx];
+      var n = ++idx;
+      if (!ent.file || !ent.file.size) { skipped++; next(); return; }
+      if (ent.file.size > maxUploadBytes) {
+        fails.push(ent.file.name + '：文件超过 ' + Math.round(maxUploadBytes / 1048576) + ' MB 上限');
+        next();
         return;
       }
-      var file = files[idx++];
-      var reader = new FileReader();
-      reader.onload = function () {
-        var base64 = String(reader.result).split(',')[1] || '';
-        api('POST', '/api/files', {
-          cabinetId: b.cabinetId, shelf: b.shelf, slot: b.slot,
-          filename: file.name, mime: file.type || 'application/octet-stream', dataBase64: base64
-        }).then(function () { ok++; next(); })
-        .catch(function (e) { fail++; toast('上传失败：' + file.name + ' ' + e.message, 'err'); next(); });
-      };
-      reader.onerror = function () { fail++; next(); };
-      reader.readAsDataURL(file);
+      toast('正在上传 ' + n + ' / ' + total + '：' + ent.file.name + '（' + fmt(ent.file.size) + '）');
+      uploadRaw(ent, b)
+        .then(function () { ok++; next(); })
+        .catch(function (e) { fails.push(ent.file.name + '：' + (e.message || '上传失败')); next(); });
     }
     next();
+  }
+
+  function uploadFiles(files) {
+    uploadEntries(Array.prototype.slice.call(files).map(function (f) { return { file: f, rel: '' }; }));
+  }
+
+  // 把拖进来的条目（可能是文件夹）递归展开成 [{file, rel}]
+  function flattenEntries(items) {
+    var out = [];
+    function walk(entry, prefix) {
+      return new Promise(function (resolve) {
+        if (entry.isFile) {
+          entry.file(function (file) {
+            out.push({ file: file, rel: prefix + file.name });
+            resolve();
+          }, function () { resolve(); });
+        } else if (entry.isDirectory) {
+          var reader = entry.createReader();
+          var kids = [];
+          function readBatch() {
+            reader.readEntries(function (ents) {
+              if (!ents.length) {
+                Promise.all(kids.map(function (k) { return walk(k, prefix + entry.name + '/'); }))
+                  .then(function () { resolve(); });
+                return;
+              }
+              kids = kids.concat(Array.prototype.slice.call(ents));
+              readBatch();
+            }, function () { resolve(); });
+          }
+          readBatch();
+        } else { resolve(); }
+      });
+    }
+    return Promise.all(items).then(function () { return out; });
+  }
+
+  function dropToEntries(dt) {
+    var entries = [];
+    var items = dt.items;
+    if (items && items.length && items[0].webkitGetAsEntry) {
+      for (var i = 0; i < items.length; i++) {
+        var en = items[i].webkitGetAsEntry(); // 必须在 drop 事件同步阶段取 entry
+        if (en) entries.push(en);
+      }
+      if (entries.length) return flattenEntries(entries);
+    }
+    return Promise.resolve(Array.prototype.slice.call(dt.files || []).map(function (f) {
+      return { file: f, rel: f.webkitRelativePath || '' };
+    }));
+  }
+
+  /* ---------- 文件预览（Word / 文本 / 图片 / PDF） ---------- */
+  function closeFileModal() {
+    var m = $('#fileModal');
+    if (m) m.classList.remove('show');
+  }
+
+  function openFilePreview(f) {
+    var kind = fileKind(f);
+    var body = $('#fileModalBody');
+    var dl = $('#fileModalDownload');
+    $('#fileModalTitle').textContent = f.originalName || '文件预览';
+    dl.href = f.url || '#';
+    dl.download = f.originalName || '';
+    dl.style.display = f.downloadable ? '' : 'none';
+    body.innerHTML = '<div class="fw-loading">加载中…</div>';
+    $('#fileModal').classList.add('show');
+
+    if (kind === 'img' || kind === 'pdf') {
+      var page = 1;
+      var base = f.previewUrl || f.url || '';
+      function showPage(p) {
+        page = p;
+        var u = base.replace(/[?&]page=\d+/, '') + (base.indexOf('?') >= 0 ? '&' : '?') + 'page=' + p;
+        body.innerHTML = '<img src="' + esc(u) + '" alt="' + esc(f.originalName) + '">' +
+          (kind === 'pdf'
+            ? '<div style="display:flex;gap:12px;justify-content:center;align-items:center;margin-top:12px">' +
+              '<button class="btn btn-ghost btn-sm" id="fmPrev">上一页</button>' +
+              '<span style="color:var(--text-3);font-size:12.5px" id="fmPage">第 ' + p + ' 页</span>' +
+              '<button class="btn btn-ghost btn-sm" id="fmNext">下一页</button></div>'
+            : '');
+        if (kind === 'pdf') {
+          $('#fmPrev').onclick = function () { showPage(Math.max(1, page - 1)); };
+          $('#fmNext').onclick = function () { showPage(page + 1); };
+        }
+      }
+      showPage(1);
+      return;
+    }
+
+    // Word（.doc / .docx）与纯文本：由后端抽取文字（浏览器无法直接渲染 .doc）
+    var url = f.textUrl || (f.url || '').replace('/download', '/text').replace(/[?&]name=[^&]*/, '');
+    fetch(url).then(function (r) { return r.json(); }).then(function (res) {
+      if (!res || res.ok === false) throw new Error((res && res.error) || '无法预览该文件');
+      body.innerHTML = '<pre>' + esc(res.text || '') + '</pre>' +
+        (res.note ? '<div class="fnote">' + esc(res.note) + (res.truncated ? '（内容较长，仅显示前 30 万字）' : '') + '</div>' : '');
+    }).catch(function (e) {
+      body.innerHTML = '<div class="fw-loading" style="color:var(--danger)">' + esc(e.message || e) + '，请点“下载查看”</div>';
+    });
   }
 
   /* ---------- 用户管理 ---------- */
@@ -1237,18 +1502,34 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
   });
 
   // 上传区
-  var upZone = $('#upZone'), upInput = $('#upInput');
+  var upZone = $('#upZone'), upInput = $('#upInput'), upDirInput = $('#upDirInput');
   upZone.addEventListener('click', function () { upInput.click(); });
   upZone.addEventListener('dragover', function (e) { e.preventDefault(); upZone.classList.add('drag'); });
   upZone.addEventListener('dragleave', function () { upZone.classList.remove('drag'); });
   upZone.addEventListener('drop', function (e) {
     e.preventDefault(); upZone.classList.remove('drag');
-    if (e.dataTransfer.files.length) uploadFiles(Array.prototype.slice.call(e.dataTransfer.files));
+    dropToEntries(e.dataTransfer).then(function (entries) {
+      if (entries.length) uploadEntries(entries);
+      else toast('没有可上传的文件', 'err');
+    }).catch(function (err) { toast('读取拖拽内容失败：' + (err.message || err), 'err'); });
   });
+  $('#upPickFiles').addEventListener('click', function (e) { e.stopPropagation(); upInput.click(); });
+  $('#upPickDir').addEventListener('click', function (e) { e.stopPropagation(); upDirInput.click(); });
   upInput.addEventListener('change', function () {
-    if (this.files && this.files.length) uploadFiles(Array.prototype.slice.call(this.files));
+    if (this.files && this.files.length) uploadFiles(this.files);
     this.value = '';
   });
+  upDirInput.addEventListener('change', function () {
+    var files = Array.prototype.slice.call(this.files || []);
+    this.value = '';
+    var entries = files.map(function (f) { return { file: f, rel: f.webkitRelativePath || '' }; });
+    if (entries.length) uploadEntries(entries);
+  });
+
+  // 文件预览弹窗
+  $('#fileModalClose').addEventListener('click', closeFileModal);
+  $('#fileModalOk').addEventListener('click', closeFileModal);
+  $('#fileModal').addEventListener('click', function (e) { if (e.target === this) closeFileModal(); });
 
   $('#nuAdd').addEventListener('click', addUser);
   var auditRefresh = $('#auditRefresh');
@@ -1305,14 +1586,15 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
     return v;
   }
   function buildTemplateCsv() {
-    var lines = ['柜号,层号,序号,文档编号,台账名称'];
+    var lines = ['柜号,层号,序号,文档编号,台账名称,档案日期'];
     catalog.forEach(function (c, ci) {
       for (var layer = 1; layer <= 3; layer++) {
         var si = 3 - layer;
         var shelf = c.shelves[si] || [];
         var codes = (c.codes && c.codes[si]) || [];
+        var dates = (c.dates && c.dates[si]) || [];
         shelf.forEach(function (name, bi) {
-          lines.push([ci + 1, layer, bi + 1, csvCell(codes[bi] || ''), csvCell(name)].join(','));
+          lines.push([ci + 1, layer, bi + 1, csvCell(codes[bi] || ''), csvCell(name), csvCell(dates[bi] || '')].join(','));
         });
       }
     });
@@ -1331,14 +1613,15 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
   }
   function exportCsv() {
     if (!catalog) { toast('请先加载目录', 'warn'); return; }
-    var lines = ['柜号,层号,序号,文档编号,台账名称'];
+    var lines = ['柜号,层号,序号,文档编号,台账名称,档案日期'];
     catalog.forEach(function (c, ci) {
       for (var layer = 1; layer <= 3; layer++) {
         var si = 3 - layer;
         var shelf = c.shelves[si] || [];
         var codes = (c.codes && c.codes[si]) || [];
+        var dates = (c.dates && c.dates[si]) || [];
         shelf.forEach(function (name, bi) {
-          lines.push([ci + 1, layer, bi + 1, csvCell(codes[bi] || ''), csvCell(name)].join(','));
+          lines.push([ci + 1, layer, bi + 1, csvCell(codes[bi] || ''), csvCell(name), csvCell(dates[bi] || '')].join(','));
         });
       }
     });
@@ -1397,7 +1680,7 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
       for (var i = start; i < rows.length; i++) {
         var r = rows[i];
         if (!r.length) continue;
-        if (!r[0] && !r[1] && !r[2] && !r[3] && !r[4]) continue;
+        if (!r[0] && !r[1] && !r[2] && !r[3] && !r[4] && !r[5]) continue;
         var cabinet = parseInt(r[0], 10), layer = parseInt(r[1], 10), slot = parseInt(r[2], 10);
         var code, name;
         if (r.length >= 5) {
@@ -1407,8 +1690,14 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
           code = '';
           name = (r[3] == null ? '' : String(r[3])).trim();
         }
-        if (isNaN(cabinet) || isNaN(layer) || isNaN(slot) || !name) errors.push('第' + (i + 1) + '行：数据不完整');
-        else items.push({ cabinet: cabinet, layer: layer, slot: slot, name: name, code: code });
+        if (isNaN(cabinet) || isNaN(layer) || isNaN(slot) || !name) {
+          errors.push('第' + (i + 1) + '行：数据不完整');
+          continue;
+        }
+        var item = { cabinet: cabinet, layer: layer, slot: slot, name: name, code: code };
+        // 只有 CSV 真的带了第 6 列才提交档案日期：旧版 5 列 / 4 列模板缺少该列时保留原有日期，避免被清空
+        if (r.length >= 6) item.archiveDate = (r[5] == null ? '' : String(r[5])).trim();
+        items.push(item);
       }
       if (!items.length) {
         result.style.display = '';
@@ -1449,13 +1738,62 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
     if (!catalog) return;
     $('#cfgCount').value = catalog.length;
     buildConfigRows();
+    renderLabelConfig();
   }
-  var COLOR_PALETTE = ['#E5484D', '#FF8A3D', '#F5C93C', '#37B26B', '#2BB3C4', '#3B82F6', '#8B5CF6', '#9CA3AF', '#F472B6', '#374151', '#F3F4F6', '#B45309'];
+  // 调色板：前三个是实拍照片里的档案盒粉色系，其余为可选的其它颜色
+  var COLOR_PALETTE = ['#E6B8B8', '#D99694', '#BF504D', '#E5484D', '#FF8A3D', '#F5C93C', '#37B26B', '#2BB3C4', '#3B82F6', '#8B5CF6', '#9CA3AF', '#F472B6', '#374151', '#F3F4F6', '#B45309'];
+  // 档案盒标签默认文案（与后端 config.DEFAULT_LABEL_CONFIG 保持一致）
+  // 顶部单位 logo / 单位名称是固定资源（www/img/logo.png），不在此配置。
+  var LABEL_DEFAULTS = {
+    codeLabel: '编 号', dateLabel: '档案日期', permanentText: '永久',
+    department: '运行检修部', team: '检修班'
+  };
+  var LABEL_FIELDS = ['codeLabel', 'dateLabel', 'permanentText', 'department', 'team'];
+  var labelCfgLoaded = null;
+
+  function fillLabelForm(cfg) {
+    cfg = cfg || LABEL_DEFAULTS;
+    LABEL_FIELDS.forEach(function (k) {
+      var el = document.getElementById('lc' + k.charAt(0).toUpperCase() + k.slice(1));
+      if (el) el.value = cfg[k] == null ? '' : cfg[k];
+    });
+  }
+  function readLabelForm() {
+    var out = {};
+    LABEL_FIELDS.forEach(function (k) {
+      var el = document.getElementById('lc' + k.charAt(0).toUpperCase() + k.slice(1));
+      if (el) out[k] = el.value.trim();
+    });
+    return out;
+  }
+  function renderLabelConfig() {
+    api('GET', '/api/label-config').then(function (r) {
+      labelCfgLoaded = r.labelConfig || null;
+      fillLabelForm(labelCfgLoaded);
+    }).catch(function () { fillLabelForm(LABEL_DEFAULTS); });
+  }
+  $('#lcSave').addEventListener('click', function () {
+    var btn = $('#lcSave');
+    btn.disabled = true;
+    $('#lcMsg').textContent = '';
+    api('POST', '/api/label-config', readLabelForm()).then(function (r) {
+      labelCfgLoaded = r.labelConfig || null;
+      fillLabelForm(labelCfgLoaded);
+      toast('标签样式已保存');
+    }).catch(function (e) {
+      $('#lcMsg').textContent = e.message;
+    }).finally(function () { btn.disabled = false; });
+  });
+  $('#lcDefault').addEventListener('click', function () {
+    fillLabelForm(LABEL_DEFAULTS);
+    $('#lcMsg').textContent = '';
+    toast('已填入默认文案，点击「保存标签样式」生效');
+  });
   function buildConfigRows() {
     var n = Number($('#cfgCount').value) || (catalog ? catalog.length : 0);
     var rows = $('#cfgRows');
     var html = '';
-    var defColors = ['#E5484D', '#FF8A3D', '#F5C93C'];
+    var defColors = ['#E6B8B8', '#E6B8B8', '#E6B8B8'];
     for (var i = 0; i < n; i++) {
       var c = catalog[i];
       var name = c ? c.name : ((i + 1) + '号柜');

@@ -58,6 +58,9 @@ def _init_db():
             "ALTER TABLE users ADD COLUMN must_change_password INTEGER DEFAULT 0",
             "ALTER TABLE users ADD COLUMN last_login_at DATETIME",
             "ALTER TABLE boxes ADD COLUMN code VARCHAR(64) DEFAULT ''",
+            "ALTER TABLE boxes ADD COLUMN archive_date VARCHAR(16) NOT NULL DEFAULT ''",
+            # 文件管理支持上传文件夹后，记录相对路径（旧记录为空串）
+            "ALTER TABLE files ADD COLUMN relative_path VARCHAR(512) NOT NULL DEFAULT ''",
         ):
             try:
                 conn.execute(text(stmt))

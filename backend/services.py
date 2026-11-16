@@ -10,7 +10,7 @@ from typing import List, Optional
 from sqlalchemy.orm import Session
 
 from backend import config
-from backend.models import Box, Cabinet, File, User
+from backend.models import Box, Cabinet, File, Setting, User
 from backend.security import clean_filename, hash_password, sanitize_extension
 
 
@@ -22,6 +22,14 @@ def unlink_file(f: File):
             p.unlink()
     except Exception:
         pass
+
+
+def clean_archive_date(v) -> str:
+    """档案日期归一化：空 = 未填写；'永久' / '无期限' = 永久保存；其余按年份文本截断。"""
+    s = str(v if v is not None else '').strip()[:config.ARCHIVE_DATE_MAX]
+    if s in ('永久', '无期限', '长期', '永久保存'):
+        return config.ARCHIVE_DATE_PERMANENT
+    return s
 
 
 def validate_position(db: Session, cabinet_id: int, shelf: int, slot: int = 0) -> Optional[str]:
@@ -53,19 +61,24 @@ def get_catalog(db: Session) -> list:
     boxes = db.query(Box).order_by(Box.cabinet_id, Box.shelf, Box.slot).all()
     by_key: dict = {}
     by_code: dict = {}
+    by_date: dict = {}
     for b in boxes:
         by_key.setdefault((b.cabinet_id, b.shelf), {})[b.slot] = b.name
         by_code.setdefault((b.cabinet_id, b.shelf), {})[b.slot] = b.code or ''
+        by_date.setdefault((b.cabinet_id, b.shelf), {})[b.slot] = b.archive_date or ''
     out = []
     for c in cabinets:
         shelves = []
         codes = []
+        dates = []
         for s in range(config.SHELF_COUNT):
             m = by_key.get((c.id, s), {})
             cm = by_code.get((c.id, s), {})
+            dm = by_date.get((c.id, s), {})
             slots = sorted(m)
             shelves.append([m[i] for i in slots])
             codes.append([cm.get(i, '') for i in slots])
+            dates.append([dm.get(i, '') for i in slots])
         out.append({
             "id": c.id,
             "name": c.name,
@@ -73,8 +86,55 @@ def get_catalog(db: Session) -> list:
             "shelfColors": shelf_colors_of(c),
             "shelves": shelves,
             "codes": codes,
+            "dates": dates,
         })
     return out
+
+
+# ---------------- 档案盒标签样式（全局） ----------------
+LABEL_CONFIG_KEY = 'label_config'
+
+
+def get_label_config(db: Session) -> dict:
+    """读取标签样式；缺字段/坏数据一律回落到默认值"""
+    cfg = dict(config.DEFAULT_LABEL_CONFIG)
+    row = db.query(Setting).filter_by(key=LABEL_CONFIG_KEY).first()
+    saved = None
+    if row and row.value:
+        try:
+            saved = json.loads(row.value)
+        except Exception:
+            saved = None
+    if isinstance(saved, dict):
+        for k, default in config.DEFAULT_LABEL_CONFIG.items():
+            if k not in saved:
+                continue
+            v = saved[k]
+            if isinstance(default, bool):
+                cfg[k] = bool(v)
+            elif isinstance(v, str):
+                cfg[k] = v[:config.LABEL_TEXT_MAX]
+    return cfg
+
+
+def save_label_config(db: Session, patch: dict) -> dict:
+    """按传入字段增量更新标签样式（None 表示不改动）"""
+    cfg = get_label_config(db)
+    for k, default in config.DEFAULT_LABEL_CONFIG.items():
+        if k not in patch or patch[k] is None:
+            continue
+        v = patch[k]
+        if isinstance(default, bool):
+            cfg[k] = bool(v)
+        else:
+            cfg[k] = str(v)[:config.LABEL_TEXT_MAX]
+    row = db.query(Setting).filter_by(key=LABEL_CONFIG_KEY).first()
+    if not row:
+        row = Setting(key=LABEL_CONFIG_KEY, value='')
+        db.add(row)
+    row.value = json.dumps(cfg, ensure_ascii=False)
+    db.commit()
+    return cfg
 
 
 def ensure_box(db: Session, cabinet_id: int, shelf: int, slot: int) -> Box:
@@ -100,7 +160,8 @@ def set_shelf_count(db: Session, cabinet_id: int, shelf: int, n: int) -> int:
     return n
 
 
-def rename_box(db: Session, cabinet_id: int, shelf: int, slot: int, name: str, code: Optional[str] = None) -> None:
+def rename_box(db: Session, cabinet_id: int, shelf: int, slot: int, name: str,
+               code: Optional[str] = None, archive_date: Optional[str] = None) -> None:
     name = (name or "").strip() or "备用"
     name = name[:128]
     ensure_box(db, cabinet_id, shelf, slot)
@@ -108,6 +169,8 @@ def rename_box(db: Session, cabinet_id: int, shelf: int, slot: int, name: str, c
     row.name = name
     if code is not None:
         row.code = (code or "").strip()[:64]
+    if archive_date is not None:
+        row.archive_date = clean_archive_date(archive_date)
     db.commit()
 
 
@@ -119,9 +182,10 @@ def reset_catalog(db: Session) -> None:
         for s in range(config.SHELF_COUNT):
             for b in range(config.DEFAULT_BOXES_PER_SHELF):
                 ensure_box(db, c.id, s, b)
-    for b in db.query(Box).filter(Box.name != "备用").all():
+    for b in db.query(Box).all():
         b.name = "备用"
         b.code = ""
+        b.archive_date = ""
     db.commit()
 
 
@@ -139,16 +203,19 @@ def apply_config(db: Session, new_cabs: list) -> None:
     for i, cab in enumerate(old):
         shelves = []
         codes = []
+        dates = []
         for s in range(config.SHELF_COUNT):
             rows = db.query(Box).filter_by(cabinet_id=cab.id, shelf=s).order_by(Box.slot).all()
             shelves.append([r.name for r in rows])
             codes.append([r.code or '' for r in rows])
+            dates.append([r.archive_date or '' for r in rows])
         old_data[i] = {
             "name": cab.name,
             "doorType": cab.door_type,
             "shelfColors": cab.shelf_colors,
             "shelves": shelves,
             "codes": codes,
+            "dates": dates,
         }
     # 2) 删除多余柜的文件，再清空柜体与台账
     for i in range(n, old_count):
@@ -176,13 +243,18 @@ def apply_config(db: Session, new_cabs: list) -> None:
         for s in range(config.SHELF_COUNT):
             if old and s < len(old["shelves"]) and old["shelves"][s]:
                 old_codes = old.get("codes") or []
+                old_dates = old.get("dates") or []
                 for b, nm in enumerate(old["shelves"][s]):
                     if b >= config.MAX_BOXES_PER_SHELF:
                         break
                     code = ''
                     if s < len(old_codes) and b < len(old_codes[s]):
                         code = (old_codes[s][b] or '')[:64]
-                    db.add(Box(cabinet_id=i, shelf=s, slot=b, name=(nm or "备用")[:128], code=code))
+                    date = ''
+                    if s < len(old_dates) and b < len(old_dates[s]):
+                        date = clean_archive_date(old_dates[s][b])
+                    db.add(Box(cabinet_id=i, shelf=s, slot=b, name=(nm or "备用")[:128],
+                               code=code, archive_date=date))
             else:
                 for b in range(config.DEFAULT_BOXES_PER_SHELF):
                     db.add(Box(cabinet_id=i, shelf=s, slot=b, name="备用"))
@@ -198,6 +270,9 @@ def import_rows(db: Session, rows: list) -> dict:
         line = idx + 1
         cabinet, layer, slot, name = r.cabinet, r.layer, r.slot, (r.name or "").strip()
         code = (getattr(r, "code", None) or "").strip()[:64]
+        # CSV 未提供档案日期时（None）保留原值，避免用旧模板导入时把日期清空
+        raw_date = getattr(r, "archiveDate", None)
+        archive_date = None if raw_date is None else clean_archive_date(raw_date)
         if not (1 <= cabinet <= cab_count):
             errors.append(f"第{line}行：柜号应为1-{cab_count}")
             continue
@@ -219,12 +294,15 @@ def import_rows(db: Session, rows: list) -> dict:
         row = ensure_box(db, ci, si, bi)
         row.name = name[:128]
         row.code = code
+        if archive_date is not None:
+            row.archive_date = archive_date
         imported += 1
     db.commit()
     return {"imported": imported, "failed": len(errors), "errors": errors}
 
 
-def update_catalog_shelf(db: Session, ci: int, names: List[str], codes: Optional[list] = None) -> None:
+def update_catalog_shelf(db: Session, ci: int, names: List[str], codes: Optional[list] = None,
+                         dates: Optional[list] = None) -> None:
     """保存某柜全部名称（数量不变）"""
     for si in range(config.SHELF_COUNT):
         shelf_names = names[si] if si < len(names) else []
@@ -234,6 +312,8 @@ def update_catalog_shelf(db: Session, ci: int, names: List[str], codes: Optional
             row.name = (name or "").strip()[:128] or "备用"
             if codes and si < len(codes) and bi < len(codes[si]):
                 row.code = (codes[si][bi] or "").strip()[:64]
+            if dates and si < len(dates) and bi < len(dates[si]):
+                row.archive_date = clean_archive_date(dates[si][bi])
     db.commit()
 
 
@@ -243,9 +323,10 @@ def build_backup(db: Session) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         manifest = {
-            "version": 3,
+            "version": 4,
             "createdAt": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "cabinets": get_catalog(db),
+            "labelConfig": get_label_config(db),
             "files": [],
             "users": [],
         }
@@ -334,6 +415,7 @@ def restore_from_backup(db: Session, zf: zipfile.ZipFile, manifest: dict) -> Non
         src = cabinets[ci] or {}
         shelves = src.get("shelves") or []
         codes = src.get("codes") or []
+        dates = src.get("dates") or []
         for si in range(config.SHELF_COUNT):
             names = shelves[si] if si < len(shelves) else []
             n = max(1, min(config.MAX_BOXES_PER_SHELF, len(names)))
@@ -342,7 +424,14 @@ def restore_from_backup(db: Session, zf: zipfile.ZipFile, manifest: dict) -> Non
                 row.name = (names[bi] if bi < len(names) else "备用") or "备用"
                 if si < len(codes) and bi < len(codes[si]):
                     row.code = (codes[si][bi] or "")[:64]
+                if si < len(dates) and bi < len(dates[si]):
+                    row.archive_date = clean_archive_date(dates[si][bi])
     db.flush()
+
+    # 2.1) 还原档案盒标签样式（旧备份没有该字段时保持当前配置）
+    label_cfg = manifest.get("labelConfig")
+    if isinstance(label_cfg, dict) and label_cfg:
+        save_label_config(db, label_cfg)
 
     # 3) 还原文件（限制总解压大小，防 zip 炸弹）
     total_bytes = 0

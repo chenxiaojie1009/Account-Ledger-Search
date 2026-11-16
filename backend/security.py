@@ -140,7 +140,13 @@ def verify_file_ticket(db, ticket: str) -> Optional[Tuple[User, SessionModel, in
     """校验票据，返回 (user, session, file_id)；任何一步失败都返回 None"""
     try:
         raw = base64.urlsafe_b64decode(ticket.encode('ascii'))
-        body, sig = raw.rsplit(b'.', 1)
+        # 签名是 32 字节二进制，里面可能恰好出现 '.'（约 11% 概率），
+        # 因此不能按最后一个 '.' 切分，必须用固定长度切：
+        # raw = body + b'.' + sig(32 字节)
+        if len(raw) < 34 or raw[-33:-32] != b'.':
+            return None
+        body = raw[:-33]
+        sig = raw[-32:]
         expect = hmac.new(config.SECRET_KEY, body, hashlib.sha256).digest()
         if not hmac.compare_digest(expect, sig):
             return None

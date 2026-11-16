@@ -14,6 +14,9 @@ hiddenimports = (
     + collect_submodules('bcrypt')
     + ['jwt', 'email_validator', 'fitz', 'pymupdf']
 )
+# windowed 打包下 sys.stdin/stdout/stderr 为 None，需在应用代码之前兜底，
+# 否则 uvicorn 初始化日志时会沉默崩溃（双击后进程立刻退出、无任何提示）
+runtime_hooks = [str(Path(SPECPATH).resolve() / 'rthook_stdio.py')]
 
 a = Analysis(
     ['main.py'],
@@ -22,7 +25,7 @@ a = Analysis(
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
-    runtime_hooks=[],
+    runtime_hooks=runtime_hooks,
     excludes=[],
     noarchive=False,
 )
@@ -38,8 +41,11 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
-    console=False,          # 无黑框，配合 启动.vbs 静默运行
+    upx=False,
+    # 说明：console=False（窗口子系统）在这台机器上打包后启动不稳定（解包阶段偶发
+    # 直接退出/卡在不可见错误框），实测控制台子系统稳定。正常使用由前端 EXE
+    # 以 CreateNoWindow=true 拉起，同样不会出现黑窗口；单独双击后端才会看到窗口。
+    console=True,
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,

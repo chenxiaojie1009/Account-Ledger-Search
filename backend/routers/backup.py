@@ -69,5 +69,5 @@ def restore_backup(body: RestoreIn, request: Request, user: User = Depends(requi
         return {"ok": False, "error": "还原失败：" + str(e)}
     from types import SimpleNamespace
     audit(db, SimpleNamespace(id=_uid, username=_uname), "backup_restore", "从备份还原数据", client_ip(request))
-    from backend.services import get_catalog
-    return {"ok": True, "cabinets": get_catalog(db)}
+    from backend.services import get_catalog, get_label_config
+    return {"ok": True, "cabinets": get_catalog(db), "labelConfig": get_label_config(db)}

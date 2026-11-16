@@ -61,6 +61,15 @@ class Box(Base):
     name = Column(String(128), nullable=False, default='备用')
     # 文档编号（双重名称：编号 + 名称）；为空时三维场景按“序号”兜底显示
     code = Column(String(64), nullable=False, default='')
+    # 档案日期：'' = 未填写；'永久' = 永久保存；其余为 4 位年份（如 '2026'）
+    archive_date = Column(String(16), nullable=False, default='')
+
+
+class Setting(Base):
+    """全局键值配置（如档案盒标签样式）"""
+    __tablename__ = 'settings'
+    key = Column(String(64), primary_key=True)
+    value = Column(Text, nullable=False, default='')
 
 
 class File(Base):
@@ -70,6 +79,8 @@ class File(Base):
     box_shelf = Column(Integer, nullable=False)
     box_slot = Column(Integer, nullable=False)
     original_name = Column(String(255), nullable=False)
+    # 上传文件夹时保留的相对路径（如 "通知文件/附件1/方案.doc"）；单文件上传为空
+    relative_path = Column(String(512), nullable=False, default='')
     stored_name = Column(String(255), nullable=False)
     mime = Column(String(128), default='')
     size = Column(Integer, default=0)

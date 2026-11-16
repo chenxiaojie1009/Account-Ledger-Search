@@ -15,18 +15,111 @@
   var FRONT_Z = CAB_D / 2;                 // 柜前面
   var BACK_Z = -FRONT_Z + 0.02;
 
-  /* 每层台账（档案盒）颜色：后台可自定义（红橙黄绿青蓝紫灰粉黑白棕），默认色 */
-  var DEFAULT_COLORS = ['#E5484D', '#FF8A3D', '#F5C93C'];
+  /* 每层台账（档案盒）颜色：后台可自定义；默认取实拍照片的浅粉 */
+  var DEFAULT_COLORS = ['#E6B8B8', '#E6B8B8', '#E6B8B8'];
+
+  /* 档案盒标签上「可后台修改」的文字（字段与后端 DEFAULT_LABEL_CONFIG 一致） */
+  var DEFAULT_LABEL_CONFIG = {
+    codeLabel: '编 号', dateLabel: '档案日期', permanentText: '永久',
+    department: '运行检修部', team: '检修班'
+  };
+  /* 单位名称：只在 logo 图片尚未加载时作为兜底文字显示 */
+  var FALLBACK_ORG_NAME = '福建中闽海上风电有限公司';
+
+  function labelConfig() {
+    var cfg = (Store.labelConfig && Store.labelConfig()) || null;
+    if (!cfg) return DEFAULT_LABEL_CONFIG;
+    var out = {};
+    for (var k in DEFAULT_LABEL_CONFIG) {
+      var v = cfg[k];
+      out[k] = (v === undefined || v === null) ? DEFAULT_LABEL_CONFIG[k] : v;
+    }
+    return out;
+  }
+
+  /* ---------------- 固定 logo ----------------
+   * 台账标签顶部的单位 logo 是固定资源（www/img/logo.png），不随后台配置变化。
+   * 图片带透明通道，直接叠在粉色底上；加载完成后刷新一次全部标签。 */
+  var LOGO_SRC = 'img/logo.png';
+  var logoImg = null;
+  var logoReady = false;
+  function loadLogo() {
+    var img = new Image();
+    img.onload = function () {
+      logoImg = img;
+      logoReady = true;
+      refreshAllLabels();
+    };
+    img.onerror = function () { logoReady = false; };
+    img.src = LOGO_SRC;
+  }
+  function refreshAllLabels() {
+    if (typeof boxes === 'undefined') return;
+    Object.keys(boxes).forEach(function (key) { refreshBoxLabel(key); });
+  }
+
   function boxColor(ci, si) {
     var cab = Store.data.cabinets[ci];
     var arr = (cab && cab.shelfColors && cab.shelfColors.length) ? cab.shelfColors : DEFAULT_COLORS;
     var hex = String(arr[si] || DEFAULT_COLORS[si % DEFAULT_COLORS.length]).replace('#', '');
-    return parseInt(hex, 16);
+    var v = parseInt(hex, 16);
+    return isFinite(v) ? v : 0xE6B8B8;
   }
+
+  /* ---------------- 颜色工具 ----------------
+   * 由后台配置的“粉色”派生 深 / 中 / 浅 三档配色。
+   * 照片实测：浅 #E6B8B8、中 #D99694、深 #BF504D —— 同一色相，明度递减约 0.10 / 0.29。 */
+  function rgbToHsl(r, g, b) {
+    r /= 255; g /= 255; b /= 255;
+    var max = Math.max(r, g, b), min = Math.min(r, g, b);
+    var h = 0, s = 0, l = (max + min) / 2;
+    if (max !== min) {
+      var d = max - min;
+      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+      else if (max === g) h = (b - r) / d + 2;
+      else h = (r - g) / d + 4;
+      h /= 6;
+    }
+    return [h, s, l];
+  }
+  function hue2rgb(p, q, t) {
+    if (t < 0) t += 1;
+    if (t > 1) t -= 1;
+    if (t < 1 / 6) return p + (q - p) * 6 * t;
+    if (t < 1 / 2) return q;
+    if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+    return p;
+  }
+  function hexStr(hex) {
+    return '#' + ('000000' + (hex >>> 0).toString(16).toUpperCase()).slice(-6);
+  }
+  function hslToHex(h, s, l) {
+    var r, g, b;
+    if (s === 0) { r = g = b = l; }
+    else {
+      var q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+      var p = 2 * l - q;
+      r = hue2rgb(p, q, h + 1 / 3);
+      g = hue2rgb(p, q, h);
+      b = hue2rgb(p, q, h - 1 / 3);
+    }
+    return hexStr((Math.round(r * 255) << 16) | (Math.round(g * 255) << 8) | Math.round(b * 255));
+  }
+  function shadeHex(hex, dl) {
+    if (!isFinite(hex)) hex = 0xE6B8B8;
+    var hsl = rgbToHsl((hex >> 16) & 255, (hex >> 8) & 255, hex & 255);
+    return hslToHex(hsl[0], hsl[1], Math.max(0.05, Math.min(0.96, hsl[2] + dl)));
+  }
+  function labelTones(hex) {
+    return { dark: shadeHex(hex, -0.29), mid: shadeHex(hex, -0.10), light: hexStr(hex) };
+  }
+
   var binderTexCache = {};
   function binderTexture(ci, si) {
     var key = ci + '-' + si;
-    if (!binderTexCache[key]) binderTexCache[key] = makeBinderTexture(boxColor(ci, si));
+    // 盒体（侧面/顶面）用深色档，正面标签顶部的深色块与之呼应
+    if (!binderTexCache[key]) binderTexCache[key] = makeBinderTexture(shadeHex(boxColor(ci, si), -0.29));
     return binderTexCache[key];
   }
 
@@ -211,79 +304,229 @@
     ctx.closePath();
   }
 
-  function makeLabelTexture(text, code, aspect) {
+  function makeLabelTexture(rec, aspect) {
+    /* 画布按盒子正面的真实长宽比绘制；像素总量超过预算时等比例缩小画布宽度，
+     * 而不是把高度截断——否则窄盒子（每层 40~60 个）的标签会被纵向拉伸变形。 */
+    var PIXEL_BUDGET = 256 * 1536;
     var cw = 256;
-    var ch = Math.max(320, Math.min(1024, Math.round(cw * aspect)));
+    var ch = Math.max(320, Math.round(cw * aspect));
+    if (cw * ch > PIXEL_BUDGET) {
+      var k = Math.sqrt(PIXEL_BUDGET / (cw * ch));
+      cw = Math.max(64, Math.round(cw * k));
+      ch = Math.max(320, Math.round(cw * aspect));
+    }
     var canvas = document.createElement('canvas');
     canvas.width = cw; canvas.height = ch;
     var ctx = canvas.getContext('2d');
-    roundRectPath(ctx, 14, 18, cw - 28, ch - 36, 16);
-    ctx.fillStyle = '#F8F2E2';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(150,128,92,0.5)';
-    ctx.lineWidth = 5;
-    ctx.stroke();
 
+    var cfg = labelConfig();
+    var tones = labelTones(rec.color != null ? rec.color : boxColor(rec.ci || 0, rec.si || 0));
     var FONT_FAMILY = '"Microsoft YaHei", "PingFang SC", sans-serif';
-    var padTop = 18, padBot = 18, padLR = 16;
-    var top = padTop;
+    var INK = '#111111';
 
-    // 文档编号：横向排列在名称上方（双重名称：编号 + 名称）
-    var codeStr = code ? String(code).trim() : '';
-    if (codeStr) {
-      var numH = Math.max(46, Math.min(92, Math.round(ch * 0.16)));
-      var maxW = cw - padLR * 2 - 8;
-      var numFont = Math.floor(Math.min(cw * 0.46, numH * 0.66));
-      ctx.font = 'bold ' + numFont + 'px ' + FONT_FAMILY;
-      var mw = ctx.measureText(codeStr).width;
-      if (mw > maxW) numFont = Math.max(13, Math.floor(numFont * maxW / mw));
-      ctx.font = 'bold ' + numFont + 'px ' + FONT_FAMILY;
-      // 编号标签底色块
-      roundRectPath(ctx, padLR, padTop, cw - padLR * 2, numH, 12);
-      ctx.fillStyle = 'rgba(90,74,44,0.09)';
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(90,74,44,0.30)';
-      ctx.lineWidth = 3;
+    /* 竖向分区比例：逐段取自实拍照片测量（正面 16→739px 归一化） */
+    var FT = 0.004, F_BLOCK = 0.101, F_LOGO = 0.163, F_CLAB = 0.195, F_CVAL = 0.295,
+      F_NAME_TOP = 0.307, F_NAME_BOT = 0.705, F_NAME_END = 0.762, F_DATE = 0.816,
+      F_GAP = 0.842, F_DEPT = 0.942, F_BOT = 0.998;
+    var pad = Math.round(cw * 0.022);
+    var x0 = pad, x1 = cw - pad, W = x1 - x0;
+    var radius = Math.round(cw * 0.03);
+    function y(f) { return Math.round(f * ch); }
+    function line(f, lw) {
+      ctx.strokeStyle = tones.mid;
+      ctx.lineWidth = Math.max(1, lw || Math.round(cw * 0.008));
+      ctx.beginPath();
+      ctx.moveTo(x0, y(f));
+      ctx.lineTo(x1, y(f));
       ctx.stroke();
-      ctx.fillStyle = '#8A5A2C';
+    }
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, cw, ch);
+
+    /* 1) 顶部深色块 */
+    ctx.fillStyle = tones.dark;
+    ctx.fillRect(x0, y(FT), W, y(F_BLOCK) - y(FT));
+    line(F_BLOCK);
+
+    /* 2) 固定单位 logo（图片自带单位名称），资源未就绪时退回单位名称文字 */
+    var logoTop = y(F_BLOCK), logoBot = y(F_LOGO), logoH = logoBot - logoTop;
+    ctx.fillStyle = tones.light;
+    ctx.fillRect(x0, logoTop, W, logoH);
+    if (logoReady && logoImg && logoImg.width > 0) {
+      var maxW = W * 0.94, maxH = logoH * 0.84;
+      var ratio = logoImg.width / logoImg.height;
+      var dw = maxW, dh = dw / ratio;
+      if (dh > maxH) { dh = maxH; dw = dh * ratio; }
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(logoImg,
+        Math.round((cw - dw) / 2), Math.round(logoTop + (logoH - dh) / 2),
+        Math.round(dw), Math.round(dh));
+    } else if (FALLBACK_ORG_NAME) {
+      autoFont(ctx, FALLBACK_ORG_NAME, W * 0.9, logoH * 0.6, FONT_FAMILY);
+      ctx.fillStyle = INK;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(codeStr, cw / 2, padTop + numH / 2 + 1);
-      top = padTop + numH + 8;
-      // 编号与名称之间的细分隔线
-      ctx.strokeStyle = 'rgba(150,128,92,0.35)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(cw * 0.28, top - 4);
-      ctx.lineTo(cw * 0.72, top - 4);
-      ctx.stroke();
+      ctx.fillText(FALLBACK_ORG_NAME, cw / 2, logoTop + logoH / 2);
     }
+    line(F_LOGO);
 
-    // 文档名称：竖向排列（保留原有风格）
-    var len = Math.max(text.length, 1);
-    var availH = ch - top - padBot;
-    var font = Math.floor(Math.min(cw * 0.52, availH * 0.8 / len));
-    var spacing = font * 1.18;
-    var total = len * spacing - font * 0.18;
-    var y0 = top + (availH - total) / 2;
-    ctx.fillStyle = '#5A4A2C';
+    /* 3) 「编号」标题行（白底，字距拉开） */
+    var labTop = y(F_LOGO), labBot = y(F_CLAB), labH = labBot - labTop;
+    var labText = cfg.codeLabel || '编号';
+    var labFont = Math.max(7, Math.min(Math.floor(labH * 0.45), Math.floor(W * 0.34)));
+    ctx.fillStyle = INK;
+    drawSpaced(ctx, labText, cw / 2, labTop + labH / 2, W * 0.66, labFont, FONT_FAMILY);
+    line(F_CLAB);
+
+    /* 4) 编号值（放不下时逐字竖排，对应窄盒子的观感） */
+    var cTop = y(F_CLAB), cBot = y(F_CVAL), cH = cBot - cTop;
+    var codeStr = String(rec.code || '').trim();
+    ctx.fillStyle = tones.light;
+    ctx.fillRect(x0, cTop, W, cH);
+    if (codeStr) {
+      ctx.fillStyle = INK;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      var cf = Math.max(7, Math.floor(cH * 0.20));
+      ctx.font = 'bold ' + cf + 'px ' + FONT_FAMILY;
+      if (ctx.measureText(codeStr).width <= W * 0.86) {
+        ctx.fillText(codeStr, cw / 2, cTop + cH / 2);
+      } else {
+        var n = codeStr.length;
+        var vf = Math.max(7, Math.min(Math.floor(W * 0.66), Math.floor(cH / n * 0.72)));
+        ctx.font = 'bold ' + vf + 'px ' + FONT_FAMILY;
+        var step = cH / n;
+        for (var ci2 = 0; ci2 < n; ci2++) ctx.fillText(codeStr.charAt(ci2), cw / 2, cTop + step * (ci2 + 0.5));
+      }
+    }
+    line(F_CVAL);
+
+    /* 5) 名称框：白底 + 粉框 + 竖向名称 */
+    var nTop = y(F_NAME_TOP), nBot = y(F_NAME_BOT);
+    var nx0 = cw * 0.088, nx1 = cw * 0.912;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(nx0, nTop, nx1 - nx0, nBot - nTop);
+    ctx.strokeStyle = tones.mid;
+    ctx.lineWidth = Math.max(2, Math.round(cw * 0.011));
+    ctx.strokeRect(nx0, nTop, nx1 - nx0, nBot - nTop);
+    var nameChars = String(rec.name || '').split('');
+    if (nameChars.length) {
+      var boxW = nx1 - nx0, boxH = nBot - nTop;
+      var nf = Math.max(7, Math.floor(Math.min(boxW * 0.72, boxH / nameChars.length * 0.79)));
+      ctx.font = 'bold ' + nf + 'px ' + FONT_FAMILY;
+      ctx.fillStyle = INK;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      var nStep = Math.min(boxH / nameChars.length, nf * 1.16);
+      var nStart = nTop + (boxH - nStep * nameChars.length) / 2 + nStep / 2;
+      for (var ni = 0; ni < nameChars.length; ni++) {
+        ctx.fillText(nameChars[ni], cw / 2, nStart + ni * nStep);
+      }
+    }
+    line(F_NAME_END);
+
+    /* 6) 档案日期（年份 或 永久） */
+    var dTop = y(F_NAME_END), dBot = y(F_DATE), dH = dBot - dTop;
+    ctx.fillStyle = tones.light;
+    ctx.fillRect(x0, dTop, W, dH);
+    var dateVal = archiveDateText(rec.archiveDate, cfg);
+    var dateLab = cfg.dateLabel || '档案日期';
+    ctx.fillStyle = INK;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = 'bold ' + font + 'px ' + FONT_FAMILY;
-    for (var i = 0; i < len; i++) {
-      ctx.fillText(text.charAt(i), cw / 2, y0 + i * spacing + font / 2);
+    if (dateVal) {
+      autoFont(ctx, dateLab, W * 0.78, dH * 0.25, FONT_FAMILY);
+      ctx.fillText(dateLab, cw / 2, dTop + dH * 0.33);
+      autoFont(ctx, dateVal, W * 0.8, dH * 0.28, FONT_FAMILY);
+      ctx.fillText(dateVal, cw / 2, dTop + dH * 0.7);
+    } else {
+      autoFont(ctx, dateLab, W * 0.78, dH * 0.42, FONT_FAMILY);
+      ctx.fillText(dateLab, cw / 2, dTop + dH / 2);
     }
+    line(F_DATE);
+
+    /* 7) 部门 / 班组 */
+    var pTop = y(F_GAP), pBot = y(F_DEPT), pH = pBot - pTop;
+    ctx.fillStyle = tones.light;
+    ctx.fillRect(x0, pTop, W, pH);
+    var dept = cfg.department || '';
+    var team = cfg.team || '';
+    ctx.fillStyle = INK;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    if (dept && team) {
+      autoFont(ctx, dept, W * 0.82, pH * 0.155, FONT_FAMILY);
+      ctx.fillText(dept, cw / 2, pTop + pH * 0.25);
+      var half = Math.min(W * 0.22, cw * 0.19);
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = Math.max(2, Math.round(cw * 0.012));
+      ctx.beginPath();
+      ctx.moveTo(cw / 2 - half, pTop + pH * 0.5);
+      ctx.lineTo(cw / 2 + half, pTop + pH * 0.5);
+      ctx.stroke();
+      autoFont(ctx, team, W * 0.82, pH * 0.155, FONT_FAMILY);
+      ctx.fillText(team, cw / 2, pTop + pH * 0.75);
+    } else {
+      var only = dept || team;
+      if (only) {
+        autoFont(ctx, only, W * 0.82, pH * 0.30, FONT_FAMILY);
+        ctx.fillText(only, cw / 2, pTop + pH / 2);
+      }
+    }
+    line(F_DEPT);
+
+    /* 8) 整幅外框 */
+    ctx.strokeStyle = tones.mid;
+    ctx.lineWidth = Math.max(2, Math.round(cw * 0.012));
+    roundRectPath(ctx, x0, y(FT), W, y(F_BOT) - y(FT), radius);
+    ctx.stroke();
+
     var tex = new THREE.CanvasTexture(canvas);
     tex.minFilter = THREE.LinearFilter;
     tex.encoding = THREE.sRGBEncoding;
     return tex;
   }
 
+  /* 档案日期显示：空 = 不显示；永久；年份补「年」 */
+  function archiveDateText(v, cfg) {
+    var s = String(v == null ? '' : v).trim();
+    if (!s) return '';
+    if (s === '永久' || s === '无期限' || s === '长期' || s === '永久保存') return cfg.permanentText || '永久';
+    return /^\d{4}$/.test(s) ? s + ' 年' : s;
+  }
+
+  /* 居中并拉开字距（如「编 号」） */
+  function drawSpaced(ctx, text, cx, cy, span, font, family) {
+    var chars = String(text || '').replace(/\s+/g, '').split('');
+    if (!chars.length) return;
+    ctx.font = 'bold ' + font + 'px ' + family;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    if (chars.length === 1) { ctx.fillText(chars[0], cx, cy); return; }
+    // 照片里「编 号」两字横向拉开约 4 个字宽，这里据此放大字距
+    var step = Math.min(span / (chars.length - 1), font * 4.0);
+    var total = step * (chars.length - 1);
+    for (var i = 0; i < chars.length; i++) ctx.fillText(chars[i], cx - total / 2 + i * step, cy);
+  }
+
+  /* 在给定宽高内自动缩字号，返回最终字号 */
+  function autoFont(ctx, text, maxW, maxH, family) {
+    var size = Math.max(6, Math.floor(maxH));
+    for (; size > 6; size--) {
+      ctx.font = 'bold ' + size + 'px ' + family;
+      if (ctx.measureText(String(text)).width <= maxW) break;
+    }
+    ctx.font = 'bold ' + size + 'px ' + family;
+    return size;
+  }
+
   function boxLabelMesh(rec) {
-    var w = rec.dims.w * 0.86, h = rec.dims.h * 0.72;
+    var w = rec.dims.w * 0.96, h = rec.dims.h * 0.94;
+    var aspect = h / w;
     var label = new THREE.Mesh(
       new THREE.PlaneGeometry(w, h),
-      new THREE.MeshBasicMaterial({ map: makeLabelTexture(rec.name, rec.code, h / w), transparent: false })
+      new THREE.MeshBasicMaterial({ map: makeLabelTexture(rec, aspect), transparent: false })
     );
     label.position.z = rec.dims.d / 2 + 0.006;
     return label;
@@ -481,6 +724,8 @@
 
   function createBoxMesh(key, ci, si, bi, name, code, count) {
     var dims = boxDims(ci, si, count);
+    var color = boxColor(ci, si);
+    var archiveDate = Store.archiveDateOf(ci, si, bi);
     var mat = new THREE.MeshPhongMaterial({
       map: binderTexture(ci, si),
       shininess: 18,
@@ -493,12 +738,15 @@
 
     var group = new THREE.Group();
     group.add(mesh);
-    group.add(boxLabelMesh({ dims: dims, name: name, code: code }));
+    group.add(boxLabelMesh({
+      dims: dims, name: name, code: code, archiveDate: archiveDate,
+      color: color, ci: ci, si: si
+    }));
 
     var x = boxCenterX(ci, bi, count);
     var rec = {
-      key: key, ci: ci, si: si, bi: bi, name: name, code: code,
-      group: group, mesh: mesh, mat: mat, color: boxColor(ci, si),
+      key: key, ci: ci, si: si, bi: bi, name: name, code: code, archiveDate: archiveDate,
+      group: group, mesh: mesh, mat: mat, color: color,
       basePos: new THREE.Vector3(x, BOX_CENTERS[si], FRONT_Z - dims.d / 2),
       dims: dims
     };
@@ -526,6 +774,8 @@
     var rec = boxes[key];
     rec.name = Store.data.cabinets[rec.ci].shelves[rec.si][rec.bi];
     rec.code = Store.codeOf(rec.ci, rec.si, rec.bi);
+    rec.archiveDate = Store.archiveDateOf(rec.ci, rec.si, rec.bi);
+    rec.color = boxColor(rec.ci, rec.si);
     var dims = boxDims(rec.ci, rec.si, Store.data.cabinets[rec.ci].shelves[rec.si].length);
     rec.dims = dims;
     var cnt = Store.data.cabinets[rec.ci].shelves[rec.si].length;
@@ -641,6 +891,7 @@
     if (!rec) return;
     rec.name = Store.data.cabinets[rec.ci].shelves[rec.si][rec.bi];
     rec.code = Store.codeOf(rec.ci, rec.si, rec.bi);
+    rec.archiveDate = Store.archiveDateOf(rec.ci, rec.si, rec.bi);
     // 移除旧的标签和名称 sprite（保留 mesh，即第一个子对象）
     var toRemove = [];
     rec.group.children.forEach(function (child, i) {
@@ -660,7 +911,12 @@
   /* ---------------- 标记框 ---------------- */
   function clearMarker() {
     if (markerGroup) {
-      scene.remove(markerGroup);
+      // 修复：markerGroup 在 showMarker() 里是挂在档案盒 group 下的
+      // （rec.group.add(markerGroup)），旧代码只执行 scene.remove(markerGroup)，
+      // 对它没有任何作用——于是橙色的高亮框与光晕会一直留在盒子上，
+      // 清空搜索 / 回主页后也不消失。这里改为从它真正的父节点上摘除。
+      if (markerGroup.parent) markerGroup.parent.remove(markerGroup);
+      else scene.remove(markerGroup);
       markerGroup.traverse(function (o) {
         if (o.geometry) o.geometry.dispose();
         if (o.material) o.material.dispose();
@@ -1042,6 +1298,7 @@
   window.Scene3D = {
     init: function (el) {
       container = el;
+      loadLogo();   // 固定 logo：加载完成后会自动刷新全部标签
       scene = new THREE.Scene();
       camera = new THREE.PerspectiveCamera(CAM_FOV, el.clientWidth / el.clientHeight, 0.1, 100);
       camera.position.set(0, 1.7, 8);
@@ -1115,6 +1372,17 @@
     rebuildShelf: rebuildShelf,
     rebuildAll: function (animate) {
       buildCabinets();
+      // 后台可能改了每层颜色/标签样式：先让盒体贴图缓存失效，再更新已有盒体的贴图与配色
+      binderTexCache = {};
+      Object.keys(boxes).forEach(function (key) {
+        var rec = boxes[key];
+        rec.color = boxColor(rec.ci, rec.si);
+        var tex = binderTexture(rec.ci, rec.si);
+        if (rec.mat && rec.mat.map !== tex) {
+          rec.mat.map = tex;
+          rec.mat.needsUpdate = true;
+        }
+      });
       // 移除数据中已不存在的盒子
       Object.keys(boxes).forEach(function (key) {
         var rec = boxes[key];
@@ -1152,11 +1420,25 @@
     project: project,
     boxInfo: function (key) {
       var rec = boxes[key];
-      return rec ? { ci: rec.ci, si: rec.si, bi: rec.bi, name: rec.name, code: rec.code } : null;
+      return rec ? { ci: rec.ci, si: rec.si, bi: rec.bi, name: rec.name, code: rec.code, archiveDate: rec.archiveDate } : null;
     },
     colorOf: function (ci) {
       var c = boxColor(ci, 0);
       return '#' + ('00000' + c.toString(16)).slice(-6);
+    },
+    /* 自检/后台预览用：直接按给定尺寸生成档案盒正面标签画布（不进入三维场景） */
+    labelPreview: function (opts) {
+      opts = opts || {};
+      var w = opts.w || 0.105, h = opts.h || BOX_H;
+      var rec = {
+        dims: { w: w, h: h, d: BOX_D },
+        name: opts.name == null ? '陆上升压站电气一次总的部分' : opts.name,
+        code: opts.code == null ? 'S0214' : opts.code,
+        archiveDate: opts.archiveDate == null ? '2026' : opts.archiveDate,
+        color: opts.color != null ? opts.color : boxColor(0, 0),
+        ci: 0, si: 0
+      };
+      return makeLabelTexture(rec, h / w).image;
     },
     debug: function () {
       return {
