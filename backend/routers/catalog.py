@@ -7,18 +7,18 @@ from backend.audit import audit
 from backend.database import get_db
 from backend.deps import get_active_user, require_role
 from backend.models import User
-from backend.schemas import ConfigIn, ImportIn, RenameIn, SetCountIn, UpdateCatalogIn
+from backend.schemas import ConfigIn, ImportIn, LabelConfigIn, RenameIn, SetCountIn, UpdateCatalogIn
 from backend.security import client_ip
 from backend.services import (
-    apply_config, get_catalog, import_rows, rename_box, reset_catalog,
-    set_shelf_count, update_catalog_shelf, validate_position,
+    apply_config, get_catalog, get_label_config, import_rows, rename_box, reset_catalog,
+    save_label_config, set_shelf_count, update_catalog_shelf, validate_position,
 )
 
 router = APIRouter(prefix="/api", tags=["catalog"])
 
 
 def _catalog_resp(db: Session):
-    return {"ok": True, "cabinets": get_catalog(db)}
+    return {"ok": True, "cabinets": get_catalog(db), "labelConfig": get_label_config(db)}
 
 
 @router.get("/catalog")
@@ -40,7 +40,9 @@ def set_count(body: SetCountIn, request: Request, user: User = Depends(require_r
     n = set_shelf_count(db, body.cabinetId, body.shelf, body.count)
     audit(db, user, "catalog_update",
           f"柜{body.cabinetId + 1} 第{config.SHELF_COUNT - body.shelf}层 数量调整为{n}", client_ip(request))
-    return {"ok": True, "count": n, "cabinets": get_catalog(db)}
+    resp = _catalog_resp(db)
+    resp["count"] = n
+    return resp
 
 
 @router.post("/rename")
@@ -49,7 +51,7 @@ def rename(body: RenameIn, request: Request, user: User = Depends(require_role("
     err = validate_position(db, body.cabinetId, body.shelf, body.slot)
     if err:
         return {"ok": False, "error": err}
-    rename_box(db, body.cabinetId, body.shelf, body.slot, body.name, body.code)
+    rename_box(db, body.cabinetId, body.shelf, body.slot, body.name, body.code, body.archiveDate)
     audit(db, user, "catalog_update",
           f"柜{body.cabinetId + 1} 第{config.SHELF_COUNT - body.shelf}层 第{body.slot + 1}个 重命名",
           client_ip(request))
@@ -62,9 +64,30 @@ def update_catalog(body: UpdateCatalogIn, request: Request, user: User = Depends
     err = validate_position(db, body.cabinetId, 0)
     if err:
         return {"ok": False, "error": err}
-    update_catalog_shelf(db, body.cabinetId, body.shelves, body.codes)
+    update_catalog_shelf(db, body.cabinetId, body.shelves, body.codes, body.dates)
     audit(db, user, "catalog_update", f"柜{body.cabinetId + 1} 批量保存名称", client_ip(request))
     return _catalog_resp(db)
+
+
+@router.get("/label-config")
+def read_label_config(user: User = Depends(get_active_user), db: Session = Depends(get_db)):
+    """档案盒标签样式（单位名称 / 编号标签 / 档案日期标签 / 部门班组等）"""
+    return {"ok": True, "labelConfig": get_label_config(db)}
+
+
+@router.post("/label-config")
+def write_label_config(body: LabelConfigIn, request: Request, user: User = Depends(require_role("editor")),
+                       db: Session = Depends(get_db)):
+    patch = {
+        "codeLabel": body.codeLabel,
+        "dateLabel": body.dateLabel,
+        "permanentText": body.permanentText,
+        "department": body.department,
+        "team": body.team,
+    }
+    cfg = save_label_config(db, patch)
+    audit(db, user, "config_update", "档案盒标签样式更新", client_ip(request))
+    return {"ok": True, "labelConfig": cfg}
 
 
 @router.post("/reset")
@@ -81,8 +104,9 @@ def import_names(body: ImportIn, request: Request, user: User = Depends(require_
         return {"ok": False, "error": "单次导入行数过多"}
     r = import_rows(db, body.rows)
     audit(db, user, "import", f"导入 {r['imported']} 条，失败 {r['failed']} 条", client_ip(request))
-    return {"ok": True, "imported": r["imported"], "failed": r["failed"],
-            "errors": r["errors"], "cabinets": get_catalog(db)}
+    resp = _catalog_resp(db)
+    resp.update({"imported": r["imported"], "failed": r["failed"], "errors": r["errors"]})
+    return resp
 
 
 @router.post("/config")

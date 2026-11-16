@@ -1,36 +1,52 @@
-# 依赖与构建
-node_modules/
+# ---- 交付/构建产物（不入库，EXE 走 Release 附件）----
+*.exe
+*.pdb
+*.bak
+*.apk
+*.aab
 dist/
+deploy/
 backend/build/
 backend/dist/
-backend/__pycache__/
+node_modules/
+__pycache__/
 *.pyc
 .cache/
+前端运行日志.txt
+验证截图/
 
-# 运行时数据（数据库 / 上传文件 / 日志）
+# ---- 运行期数据：数据库 / 上传文件 / 签名密钥 / 审计日志（含隐私，绝不入库）----
 data/
 *.log
+*.db
+*.sqlite
+*.sqlite3
 
-# 打包产物
-deploy/*.exe
-deploy/*.bak
+# ---- 本地配置与 IDE ----
+.env
+.env.*
+.vscode/
+.idea/
+*.user
+*.suo
 
-# QA 截图
-qa/*.png
-
-# Android 构建输出与本地配置
+# ---- Android / iOS / Gradle ----
 android/.gradle/
 android/app/build/
 android/build/
 android/local.properties
 android/.idea/
-
-# iOS 构建输出与本地配置
 ios/App/Pods/
 ios/App/build/
-ios/App/*.xcworkspace/xcuserdata/
+ios/App/App.xcworkspace/xcuserdata/
 ios/App/App.xcodeproj/xcuserdata/
-ios/App/App.xcodeproj/project.xcworkspace/xcuserdata/
+ios/App/Podfile.lock
 DerivedData/
 *.xcuserstate
-ios/App/Podfile.lock
+*.keystore
+*.jks
+
+# ---- 鸿蒙构建产物 ----
+harmony/**/build/
+harmony/**/.hvigor/
+harmony/**/oh_modules/

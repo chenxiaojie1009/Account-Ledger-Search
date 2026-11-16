@@ -41,7 +41,12 @@ const CABINET_COUNT = 6;
 const CABINET_DOORS = ['double', 'double', 'single', 'double', 'double', 'single'];
 const SHELF_COUNT = 3;
 const DEFAULT_BOXES_PER_SHELF = 15;
-const MAX_BOXES_PER_SHELF = 40;
+const MAX_BOXES_PER_SHELF = 60;
+// 每层档案盒的默认粉色（实拍照片里的浅粉），后台可按层改色
+const DEFAULT_SHELF_COLORS = ['#E6B8B8', '#E6B8B8', '#E6B8B8'];
+// ---- 档案盒标签样式（后台可改，全局生效）----
+// 标签顶部的单位 logo 是固定资源（www/img/logo.png），不在这里配置。
+const DEFAULT_LABEL_CONFIG = { codeLabel: '编 号', dateLabel: '档案日期', permanentText: '永久', department: '运行检修部', team: '检修班' };
 const MAX_UPLOAD_BYTES = (Number(process.env.TZ_MAX_UPLOAD_MB) || 25) * 1024 * 1024;
 const TOKEN_TTL_DAYS = Number(process.env.TZ_TOKEN_TTL_DAYS) || 7;
 const FILE_TICKET_TTL = Number(process.env.TZ_FILE_TICKET_TTL) || 600;
@@ -314,6 +319,7 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   detail TEXT,
   ip TEXT
 );
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 `);
 
 // 旧库升级：补齐新列
@@ -326,6 +332,8 @@ ensureColumn('users', 'last_login_at', "ALTER TABLE users ADD COLUMN last_login_
 ensureColumn('sessions', 'sid', "ALTER TABLE sessions ADD COLUMN sid TEXT");
 ensureColumn('sessions', 'expires_at', "ALTER TABLE sessions ADD COLUMN expires_at TEXT NOT NULL DEFAULT (datetime('now','+7 days'))");
 ensureColumn('boxes', 'code', "ALTER TABLE boxes ADD COLUMN code TEXT NOT NULL DEFAULT ''");
+ensureColumn('boxes', 'archive_date', "ALTER TABLE boxes ADD COLUMN archive_date TEXT NOT NULL DEFAULT ''");
+ensureColumn('cabinets', 'shelf_colors', "ALTER TABLE cabinets ADD COLUMN shelf_colors TEXT");
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_sid ON sessions(sid)'); } catch (e) { /* ignore */ }
 try { db.prepare("UPDATE sessions SET sid = lower(hex(randomblob(12))) WHERE sid IS NULL OR sid = ''").run(); } catch (e) { /* ignore */ }
 try { db.prepare("UPDATE sessions SET expires_at = datetime('now','+7 days') WHERE expires_at IS NULL OR expires_at = ''").run(); } catch (e) { /* ignore */ }
@@ -466,31 +474,85 @@ function requestAllowed(ip) {
   return true;
 }
 
+// ---------------- 标签样式配置 ----------------
+// 读取标签样式：只认 DEFAULT_LABEL_CONFIG 的键（全是字符串，截断 40 字）。
+// 任何解析 / 数据库异常都退回默认值，保证前端永远拿到完整字段。
+function getLabelConfig() {
+  try {
+    const row = db.prepare("SELECT value FROM settings WHERE key='label_config'").get();
+    if (!row || typeof row.value !== 'string') return Object.assign({}, DEFAULT_LABEL_CONFIG);
+    const saved = JSON.parse(row.value);
+    if (!saved || typeof saved !== 'object') return Object.assign({}, DEFAULT_LABEL_CONFIG);
+    const out = Object.assign({}, DEFAULT_LABEL_CONFIG);
+    for (const key of Object.keys(DEFAULT_LABEL_CONFIG)) {
+      if (!Object.prototype.hasOwnProperty.call(saved, key)) continue;
+      if (typeof saved[key] === 'string') out[key] = saved[key].slice(0, 40);
+    }
+    return out;
+  } catch (e) {
+    return Object.assign({}, DEFAULT_LABEL_CONFIG);
+  }
+}
+// 保存标签样式：以已保存的配置为基准，只覆盖本次提交的键（与 Python 版 save_label_config 一致）
+function saveLabelConfig(obj) {
+  const src = obj && typeof obj === 'object' ? obj : {};
+  const out = getLabelConfig();
+  for (const key of Object.keys(DEFAULT_LABEL_CONFIG)) {
+    if (!Object.prototype.hasOwnProperty.call(src, key)) continue;
+    out[key] = String(src[key] == null ? '' : src[key]).slice(0, 40);
+  }
+  db.prepare("INSERT INTO settings(key,value) VALUES('label_config',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+    .run(JSON.stringify(out));
+  return getLabelConfig();
+}
+
 // ---------------- 目录 ----------------
+// 柜体每层颜色：库里存 JSON 数组，不是可用数组时回退默认粉色
+function parseShelfColors(raw) {
+  if (raw) {
+    try {
+      const colors = JSON.parse(raw);
+      if (Array.isArray(colors) && colors.length >= SHELF_COUNT && colors.slice(0, SHELF_COUNT).every((x) => typeof x === 'string')) {
+        return colors.slice(0, SHELF_COUNT);
+      }
+    } catch (e) { /* ignore */ }
+  }
+  return DEFAULT_SHELF_COLORS.slice();
+}
 function getCatalog() {
   const cabinets = db.prepare('SELECT * FROM cabinets ORDER BY sort').all();
-  const allBoxes = db.prepare('SELECT cabinet_id, shelf, slot, name, code FROM boxes ORDER BY cabinet_id, shelf, slot').all();
+  const allBoxes = db.prepare('SELECT cabinet_id, shelf, slot, name, code, archive_date FROM boxes ORDER BY cabinet_id, shelf, slot').all();
   const byKey = new Map();
   const byCode = new Map();
+  const byDate = new Map();
   for (const b of allBoxes) {
     const k = b.cabinet_id + '-' + b.shelf;
     if (!byKey.has(k)) byKey.set(k, {});
     if (!byCode.has(k)) byCode.set(k, {});
+    if (!byDate.has(k)) byDate.set(k, {});
     byKey.get(k)[b.slot] = b.name;
     byCode.get(k)[b.slot] = b.code || '';
+    byDate.get(k)[b.slot] = b.archive_date || '';
   }
   return cabinets.map((c) => {
     const shelves = [];
     const codes = [];
+    const dates = [];
     for (let s = 0; s < SHELF_COUNT; s++) {
       const m = byKey.get(c.id + '-' + s) || {};
       const cm = byCode.get(c.id + '-' + s) || {};
+      const dm = byDate.get(c.id + '-' + s) || {};
       const slots = Object.keys(m).map(Number).sort((a, b) => a - b);
       shelves.push(slots.map((i) => m[i]));
       codes.push(slots.map((i) => cm[i] || ''));
+      dates.push(slots.map((i) => dm[i] || ''));
     }
-    return { id: c.id, name: c.name, doorType: c.door_type, shelves, codes };
+    return { id: c.id, name: c.name, doorType: c.door_type, shelfColors: parseShelfColors(c.shelf_colors), shelves, codes, dates };
   });
+}
+// 目录类接口统一响应：柜体目录 + 标签样式
+function catalogPayload() {
+  return { ok: true, cabinets: getCatalog(), labelConfig: getLabelConfig() };
 }
 function shelfCount(cabinetId, shelf) {
   return db.prepare('SELECT COUNT(*) AS c FROM boxes WHERE cabinet_id=? AND shelf=?').get(cabinetId, shelf).c;
@@ -514,17 +576,15 @@ function setShelfCount(cabinetId, shelf, n) {
   }
   return n;
 }
-function renameBox(cabinetId, shelf, slot, name, code) {
+// 重命名台账：名称始终写入（空则回退“备用”）；编号 / 档案日期未传则保持原值
+function renameBox(cabinetId, shelf, slot, name, code, archiveDate) {
   name = String(name || '').trim().slice(0, 128) || '备用';
   ensureBox(cabinetId, shelf, slot);
-  if (code === undefined) {
-    db.prepare('UPDATE boxes SET name=? WHERE cabinet_id=? AND shelf=? AND slot=?')
-      .run(name, cabinetId, shelf, slot);
-  } else {
-    code = String(code || '').trim().slice(0, 64);
-    db.prepare('UPDATE boxes SET name=?, code=? WHERE cabinet_id=? AND shelf=? AND slot=?')
-      .run(name, code, cabinetId, shelf, slot);
-  }
+  const row = db.prepare('SELECT code, archive_date FROM boxes WHERE cabinet_id=? AND shelf=? AND slot=?').get(cabinetId, shelf, slot) || {};
+  const finalCode = code === undefined ? String(row.code || '') : String(code || '').trim().slice(0, 64);
+  const finalDate = archiveDate === undefined ? String(row.archive_date || '') : String(archiveDate || '').trim().slice(0, 16);
+  db.prepare('UPDATE boxes SET name=?, code=?, archive_date=? WHERE cabinet_id=? AND shelf=? AND slot=?')
+    .run(name, finalCode, finalDate, cabinetId, shelf, slot);
 }
 function resetCatalog() {
   db.prepare('DELETE FROM boxes').run();
@@ -656,10 +716,10 @@ async function handleApi(req, res, url) {
   }
 
   /* --- 目录 --- */
-  if (resource === 'catalog' && method === 'GET') {
+  if ((resource === 'catalog' || resource === 'config') && method === 'GET') {
     const auth = requireAuth(req);
     if (auth.error) return sendError(res, auth.error === '权限不足' ? 403 : 401, auth.error);
-    return sendJSON(res, 200, { ok: true, cabinets: getCatalog() });
+    return sendJSON(res, 200, catalogPayload());
   }
   if (resource === 'catalog' && method === 'PUT') {
     const auth = requireAuth(req, 'editor');
@@ -673,13 +733,94 @@ async function handleApi(req, res, url) {
       for (let s = 0; s < SHELF_COUNT; s++) {
         const list = Array.isArray(src.shelves[s]) ? src.shelves[s] : [];
         const codeList = Array.isArray(src.codes) && Array.isArray(src.codes[s]) ? src.codes[s] : null;
+        const dateList = Array.isArray(src.dates) && Array.isArray(src.dates[s]) ? src.dates[s] : null;
         const n = Math.max(1, Math.min(MAX_BOXES_PER_SHELF, list.length));
         setShelfCount(c, s, n);
-        for (let b = 0; b < n; b++) renameBox(c, s, b, list[b], codeList ? codeList[b] : undefined);
+        for (let b = 0; b < n; b++) renameBox(c, s, b, list[b], codeList ? codeList[b] : undefined, dateList ? dateList[b] : undefined);
       }
     }
     audit('catalog_update', auth.user, '批量保存目录', clientIp(req));
-    return sendJSON(res, 200, { ok: true, cabinets: getCatalog() });
+    return sendJSON(res, 200, catalogPayload());
+  }
+
+  /* --- 标签样式 --- */
+  if (resource === 'label-config' && method === 'GET') {
+    const auth = requireAuth(req);
+    if (auth.error) return sendError(res, auth.error === '权限不足' ? 403 : 401, auth.error);
+    return sendJSON(res, 200, { ok: true, labelConfig: getLabelConfig() });
+  }
+  if (resource === 'label-config' && method === 'POST') {
+    const auth = requireAuth(req, 'editor');
+    if (auth.error) return sendError(res, auth.error === '权限不足' ? 403 : 401, auth.error);
+    const body = JSON.parse((await readBody(req)) || '{}');
+    const labelConfig = saveLabelConfig(body);
+    audit('config_update', auth.user, '标签样式更新', clientIp(req));
+    return sendJSON(res, 200, { ok: true, labelConfig });
+  }
+
+  /* --- 柜体配置（数量 / 门型 / 每层颜色）：重建柜体与台账 --- */
+  if (resource === 'config' && method === 'POST') {
+    const auth = requireAuth(req, 'editor');
+    if (auth.error) return sendError(res, auth.error === '权限不足' ? 403 : 401, auth.error);
+    const body = JSON.parse((await readBody(req)) || '{}');
+    const cabs = Array.isArray(body.cabinets) ? body.cabinets : null;
+    if (!cabs || cabs.length < 1 || cabs.length > 20) return sendError(res, 400, '柜体数量应为 1-20');
+    for (const cab of cabs) {
+      if (!cab || (cab.doorType !== 'double' && cab.doorType !== 'single')) {
+        return sendError(res, 400, '门型只能为对开（double）或单开（single）');
+      }
+      if (cab.shelfColors != null && (!Array.isArray(cab.shelfColors) || cab.shelfColors.length !== SHELF_COUNT || cab.shelfColors.some((x) => typeof x !== 'string'))) {
+        return sendError(res, 400, '每层颜色应为 ' + SHELF_COUNT + ' 个字符串');
+      }
+    }
+    // 先把仍保留的柜体台账读入内存（名称 / 编号 / 档案日期），被删柜体随文件一并丢弃
+    const keep = new Map();
+    const oldBoxes = db.prepare('SELECT cabinet_id, shelf, slot, name, code, archive_date FROM boxes ORDER BY cabinet_id, shelf, slot').all();
+    for (const b of oldBoxes) {
+      if (b.cabinet_id >= cabs.length) continue;
+      if (!keep.has(b.cabinet_id)) keep.set(b.cabinet_id, new Map());
+      const byShelf = keep.get(b.cabinet_id);
+      if (!byShelf.has(b.shelf)) byShelf.set(b.shelf, []);
+      byShelf.get(b.shelf).push(b);
+    }
+    // 被删除柜体的上传文件在事务提交后从磁盘清理（与 Python 版 apply_config 的 unlink_file 一致）
+    const droppedNames = db.prepare('SELECT stored_name FROM files WHERE box_cabinet_id >= ?').all(cabs.length);
+    db.exec('BEGIN');
+    try {
+      db.prepare('DELETE FROM files WHERE box_cabinet_id >= ?').run(cabs.length);      db.prepare('DELETE FROM boxes').run();
+      db.prepare('DELETE FROM cabinets').run();
+      const insCab = db.prepare('INSERT INTO cabinets(id, name, door_type, sort, shelf_colors) VALUES(?,?,?,?,?)');
+      const insBox = db.prepare('INSERT INTO boxes(cabinet_id, shelf, slot, name, code, archive_date) VALUES(?,?,?,?,?,?)');
+      for (let i = 0; i < cabs.length; i++) {
+        const src = cabs[i];
+        const name = String(src.name == null ? '' : src.name).trim().slice(0, 64) || (i + 1) + '号柜';
+        const colors = Array.isArray(src.shelfColors)
+          ? src.shelfColors.slice(0, SHELF_COUNT).map((x) => String(x).slice(0, 24))
+          : DEFAULT_SHELF_COLORS.slice();
+        insCab.run(i, name, src.doorType, i, JSON.stringify(colors));
+        const byShelf = keep.get(i) || new Map();
+        for (let s = 0; s < SHELF_COUNT; s++) {
+          const rows = byShelf.get(s) || [];
+          if (rows.length) {
+            for (const b of rows.slice(0, MAX_BOXES_PER_SHELF)) {
+              insBox.run(i, b.shelf, b.slot, String(b.name || '备用').slice(0, 128),
+                String(b.code || '').slice(0, 64), String(b.archive_date || '').slice(0, 16));
+            }
+          } else {
+            for (let b = 0; b < DEFAULT_BOXES_PER_SHELF; b++) insBox.run(i, s, b, '备用', '', '');
+          }
+        }
+      }
+      db.exec('COMMIT');
+    } catch (e) {
+      try { db.exec('ROLLBACK'); } catch (e2) { /* ignore */ }
+      return sendError(res, 500, '柜体配置更新失败');
+    }
+    for (const f of droppedNames) {
+      try { fs.unlinkSync(path.join(UPLOAD_DIR, f.stored_name)); } catch (e) { /* 文件可能已不存在 */ }
+    }
+    audit('config_update', auth.user, '柜体配置更新（' + cabs.length + ' 个柜）', clientIp(req));
+    return sendJSON(res, 200, catalogPayload());
   }
 
   if (resource === 'set-count' && method === 'POST') {
@@ -691,7 +832,7 @@ async function handleApi(req, res, url) {
     if (posErr) return sendError(res, 400, posErr);
     const n = setShelfCount(ci, si, Number(body.count));
     audit('catalog_update', auth.user, '调整层数量为 ' + n, clientIp(req));
-    return sendJSON(res, 200, { ok: true, count: n, cabinets: getCatalog() });
+    return sendJSON(res, 200, { count: n, ...catalogPayload() });
   }
 
   if (resource === 'rename' && method === 'POST') {
@@ -701,9 +842,9 @@ async function handleApi(req, res, url) {
     const ci = Number(body.cabinetId), si = Number(body.shelf), bi = Number(body.slot);
     const posErr = validPosition(ci, si, bi);
     if (posErr) return sendError(res, 400, posErr);
-    renameBox(ci, si, bi, body.name, body.code);
+    renameBox(ci, si, bi, body.name, body.code, body.archiveDate);
     audit('catalog_update', auth.user, '重命名台账', clientIp(req));
-    return sendJSON(res, 200, { ok: true, cabinets: getCatalog() });
+    return sendJSON(res, 200, catalogPayload());
   }
 
   if (resource === 'import' && method === 'POST') {
@@ -719,6 +860,7 @@ async function handleApi(req, res, url) {
       const slot = Number(row.slot);
       const name = String(row.name == null ? '' : row.name).trim();
       const code = String(row.code == null ? '' : row.code).trim().slice(0, 64);
+      const archiveDate = row.archiveDate == null ? undefined : String(row.archiveDate).trim().slice(0, 16);
       const lineNo = idx + 1;
       if (!(cabinet >= 1 && cabinet <= CABINET_COUNT)) { errors.push('第' + lineNo + '行：柜号应为1-' + CABINET_COUNT); return; }
       if (!(layer >= 1 && layer <= SHELF_COUNT)) { errors.push('第' + lineNo + '行：层号应为1-' + SHELF_COUNT); return; }
@@ -728,11 +870,11 @@ async function handleApi(req, res, url) {
       const si = SHELF_COUNT - layer;
       const bi = slot - 1;
       if (shelfCount(ci, si) < slot) setShelfCount(ci, si, Math.min(MAX_BOXES_PER_SHELF, slot));
-      renameBox(ci, si, bi, name, code);
+      renameBox(ci, si, bi, name, code, archiveDate);
       imported++;
     });
     audit('import', auth.user, '导入 ' + imported + ' 条，失败 ' + errors.length + ' 条', clientIp(req));
-    return sendJSON(res, 200, { ok: true, imported, failed: errors.length, errors, cabinets: getCatalog() });
+    return sendJSON(res, 200, { imported, failed: errors.length, errors, ...catalogPayload() });
   }
 
   if (resource === 'reset' && method === 'POST') {
@@ -740,7 +882,7 @@ async function handleApi(req, res, url) {
     if (auth.error) return sendError(res, auth.error === '权限不足' ? 403 : 401, auth.error);
     resetCatalog();
     audit('catalog_reset', auth.user, '恢复默认目录', clientIp(req));
-    return sendJSON(res, 200, { ok: true, cabinets: getCatalog() });
+    return sendJSON(res, 200, catalogPayload());
   }
 
   /* --- 文件 --- */

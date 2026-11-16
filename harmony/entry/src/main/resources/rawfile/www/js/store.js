@@ -8,7 +8,7 @@
 
   var TOKEN_KEY = 'taizhang_token';
   var API_KEY = 'taizhang_api_base';
-  var MAX_BOXES = 40;
+  var MAX_BOXES = 60;
   var DEFAULT_COUNT = 15;
   var DEFAULT_NAME = '备用';
   var CABINET_COUNT = 6;
@@ -16,6 +16,7 @@
 
   var data = { cabinets: [] };
   var user = null;
+  var labelCfg = null;   // 档案盒标签样式（单位名称/部门/班组/标题等），由后端下发
   var token = loadToken();
   var _catalogJson = null; // 最近一次目录 JSON 快照，用于检测后台配置变更
 
@@ -79,19 +80,27 @@
     data = { cabinets: cabinets || [] };
   }
 
+  // 目录 + 标签样式一起做快照，任一变化都触发前端刷新
+  function catalogSnapshot(cabinets, cfg) {
+    return JSON.stringify([cabinets || [], cfg || null]);
+  }
+
   async function loadCatalog() {
     var r = await request('GET', '/api/catalog');
     setCatalog(r.cabinets);
-    _catalogJson = JSON.stringify(r.cabinets);
+    labelCfg = r.labelConfig || null;
+    _catalogJson = catalogSnapshot(r.cabinets, labelCfg);
     return data;
   }
 
-  // 轮询后端目录，检测到配置（颜色/名称/数量等）变化返回 true，供前端自动刷新场景
+  // 轮询后端目录，检测到配置（颜色/名称/数量/标签样式等）变化返回 true，供前端自动刷新场景
   async function pollCatalog() {
     var r = await request('GET', '/api/catalog');
-    var json = JSON.stringify(r.cabinets);
+    var cfg = r.labelConfig || null;
+    var json = catalogSnapshot(r.cabinets, cfg);
     var changed = json !== _catalogJson;
     setCatalog(r.cabinets);
+    labelCfg = cfg;
     _catalogJson = json;
     return changed;
   }
@@ -144,16 +153,22 @@
     return r.count;
   }
 
-  async function renameBox(ci, si, bi, name, code) {
+  async function renameBox(ci, si, bi, name, code, archiveDate) {
     name = String(name || '').trim() || DEFAULT_NAME;
     var body = { cabinetId: ci, shelf: si, slot: bi, name: name };
     if (code !== undefined) body.code = code;
+    if (archiveDate !== undefined) body.archiveDate = archiveDate;
     await request('POST', '/api/rename', body);
     data.cabinets[ci].shelves[si][bi] = name;
     if (code !== undefined) {
       if (!data.cabinets[ci].codes) data.cabinets[ci].codes = [];
       if (!data.cabinets[ci].codes[si]) data.cabinets[ci].codes[si] = [];
       data.cabinets[ci].codes[si][bi] = code;
+    }
+    if (archiveDate !== undefined) {
+      if (!data.cabinets[ci].dates) data.cabinets[ci].dates = [];
+      if (!data.cabinets[ci].dates[si]) data.cabinets[ci].dates[si] = [];
+      data.cabinets[ci].dates[si][bi] = archiveDate;
     }
     return name;
   }
@@ -200,6 +215,17 @@
   }
 
   function keyOf(ci, si, bi) { return ci + '-' + si + '-' + bi; }
+
+  // 档案日期：'' = 未填写；'永久' = 永久保存；其余为年份（如 '2026'）
+  function archiveDateOf(ci, si, bi) {
+    var c = data.cabinets[ci];
+    if (!c) return '';
+    var dates = (c.dates && c.dates[si]) || [];
+    return dates[bi] != null ? String(dates[bi]).trim() : '';
+  }
+
+  // 标签样式（后端下发；未取到时返回 null，由三维层回落到默认值）
+  function labelConfig() { return labelCfg; }
 
   /* ---------------- 文件 ---------------- */
   async function listFiles(ci, si, bi) {
@@ -268,6 +294,8 @@
     logout: logout,
     changePassword: changePassword,
     loadCatalog: loadCatalog,
+    // 供界面层轮询检测后台配置（颜色 / 名称 / 标签样式）变化后自动刷新场景
+    pollCatalog: pollCatalog,
     setShelfCount: setShelfCount,
     renameBox: renameBox,
     resetAll: resetAll,
@@ -291,7 +319,9 @@
     posLabel: function (r) {
       return (r.ci + 1) + '号柜 · 第' + (3 - r.si) + '层';
     },
-    codeOf: codeOf
+    codeOf: codeOf,
+    archiveDateOf: archiveDateOf,
+    labelConfig: labelConfig
   };
   Object.defineProperty(window.Store, 'data', { get: function () { return data; } });
 })();

@@ -1,7 +1,11 @@
-"""文件：列表 / 上传 / 下载（短时效票据） / 加水印预览 / 删除"""
+"""文件：列表 / 上传 / 下载（短时效票据） / 加水印预览 / 文本预览 / 删除"""
 import base64
+import html as _html
 import io
+import re
+import time
 import uuid
+import zipfile
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -10,7 +14,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from sqlalchemy.orm import Session
 
-from backend import config
+from backend import config, office_text
 from backend.audit import audit
 from backend.database import get_db
 from backend.deps import get_active_context, require_role
@@ -50,17 +54,35 @@ def _is_pdf(f: File) -> bool:
     return f.mime == "application/pdf" or Path(f.original_name).suffix.lower() == ".pdf"
 
 
+def _clean_rel_path(raw, max_len: int = 512) -> str:
+    """规范化上传文件夹时带来的相对路径：丢弃空段 / . / ..，去掉非法字符。"""
+    text = (raw or "").replace("\\", "/")
+    parts = []
+    for seg in text.split("/"):
+        seg = seg.strip()
+        if not seg or seg in (".", ".."):
+            continue
+        seg = "".join(ch for ch in seg if ord(ch) >= 32 and ch not in '<>:"|?*')
+        if seg:
+            parts.append(seg)
+    out = "/".join(parts)
+    if len(out) > max_len:
+        out = out[-max_len:]
+    return out
+
+
 def _file_urls(f: File, ctx, request: Request) -> dict:
     base = str(request.base_url).rstrip("/")
     ticket = make_file_ticket(ctx.user, ctx.jti, f.id)
     t = quote(ticket, safe="")
     name = quote(f.original_name, safe="")
     dl = f"{base}/api/files/{f.id}/download?ticket={t}&name={name}"
+    text = f"{base}/api/files/{f.id}/text?ticket={t}"
     if _is_image(f) or _is_pdf(f):
         preview = f"{base}/api/files/{f.id}/preview?ticket={t}&page=1"
     else:
         preview = f"{dl}&download=0"
-    return {"url": dl, "previewUrl": preview, "downloadable": can_download_files(ctx.user)}
+    return {"url": dl, "previewUrl": preview, "textUrl": text, "downloadable": can_download_files(ctx.user)}
 
 
 def _file_out(f: File, ctx, request: Request) -> dict:
@@ -71,11 +93,13 @@ def _file_out(f: File, ctx, request: Request) -> dict:
         "shelf": f.box_shelf,
         "slot": f.box_slot,
         "originalName": f.original_name,
+        "relativePath": f.relative_path or "",
         "mime": f.mime,
         "size": f.size,
         "createdAt": f.created_at.strftime("%Y-%m-%d %H:%M:%S") if f.created_at else "",
         "url": urls["url"],
         "previewUrl": urls["previewUrl"],
+        "textUrl": urls["textUrl"],
         "downloadable": urls["downloadable"],
     }
 
@@ -100,8 +124,9 @@ def upload_file(request: Request, body: UploadIn, user: User = Depends(require_r
         data = base64.b64decode(body.dataBase64)
     except Exception:
         return {"ok": False, "error": "文件内容解码失败"}
-    if len(data) > config.MAX_UPLOAD_BYTES:
-        return {"ok": False, "error": "文件过大"}
+    if len(data) > config.MAX_UPLOAD_JSON_BYTES:
+        return {"ok": False, "error": "文件过大（JSON 接口上限 %d MB，请用新版后台的流式上传）"
+                                       % (config.MAX_UPLOAD_JSON_BYTES // 1048576)}
     if len(data) == 0:
         return {"ok": False, "error": "文件为空"}
     clean = clean_filename(body.filename)
@@ -110,12 +135,17 @@ def upload_file(request: Request, body: UploadIn, user: User = Depends(require_r
     ext = sanitize_extension(clean)
     stored = f"{int(__import__('time').time() * 1000)}-{uuid.uuid4().hex[:12]}{ext}"
     (config.UPLOAD_DIR / stored).write_bytes(data)
+    # 上传文件夹时保留相对路径（末尾必须与文件名一致，否则以文件名为准）
+    rel = _clean_rel_path(getattr(body, "relativePath", "") or "")
+    if rel and rel.split("/")[-1] != clean:
+        rel = (rel.rsplit("/", 1)[0] + "/" + clean) if "/" in rel else ""
     ensure_box(db, body.cabinetId, body.shelf, body.slot)
     f = File(
         box_cabinet_id=body.cabinetId,
         box_shelf=body.shelf,
         box_slot=body.slot,
         original_name=clean,
+        relative_path=rel,
         stored_name=stored,
         mime=normalize_mime(body.mime, clean),
         size=len(data),
@@ -124,6 +154,108 @@ def upload_file(request: Request, body: UploadIn, user: User = Depends(require_r
     db.add(f)
     db.commit()
     audit(db, user, "file_upload", f"上传 {clean}（{len(data)} 字节）到 {body.cabinetId + 1}号柜", client_ip(request))
+    return {"ok": True, "file": _file_out(f, ctx, request)}
+
+
+@router.get("/limits")
+def upload_limits(ctx=Depends(get_active_context)):
+    """上传限制（后台页据此提前拦截超大文件，避免白传一遍）"""
+    return {
+        "ok": True,
+        "maxUploadBytes": config.MAX_UPLOAD_BYTES,
+        "maxUploadMB": config.MAX_UPLOAD_BYTES // 1048576,
+        "maxJsonUploadMB": config.MAX_UPLOAD_JSON_BYTES // 1048576,
+    }
+
+
+@router.post("/raw")
+async def upload_file_raw(request: Request,
+                          cabinetId: int = Query(...), shelf: int = Query(...), slot: int = Query(...),
+                          name: str = Query(...), rel: str = Query(default=""), mime: str = Query(default=""),
+                          user: User = Depends(require_role("editor")),
+                          ctx=Depends(get_active_context), db: Session = Depends(get_db)):
+    """大文件上传：请求体就是文件原始字节（流式，不整包进内存）。
+
+    相比 base64(JSON) 接口：不膨胀 4/3、内存恒定，所以单文件上限可放宽到 100MB 量级。
+    浏览器后台页默认走这里；旧接口保留给其它客户端。
+    """
+    err = validate_position(db, cabinetId, shelf, slot)
+    if err:
+        return {"ok": False, "error": err}
+    clean = clean_filename(name)
+    if extension_blocked(clean):
+        return {"ok": False, "error": "该文件类型禁止上传（防脚本/网页等危险文件）"}
+    ext = sanitize_extension(clean)
+    stored = f"{int(time.time() * 1000)}-{uuid.uuid4().hex[:12]}{ext}"
+    target = config.UPLOAD_DIR / stored
+    part = config.UPLOAD_DIR / (stored + ".part")
+    limit = config.MAX_UPLOAD_BYTES
+    total = 0
+    over = False
+    fh = None
+    try:
+        fh = part.open("wb")
+        async for chunk in request.stream():
+            if not chunk:
+                continue
+            total += len(chunk)
+            if total > limit:
+                # 超限后继续把剩余请求体读完丢弃：否则服务端提前返回会让客户端
+                # 收到“连接重置”，而不是这条明确的错误信息（浏览器里表现为网络失败）。
+                if fh is not None:
+                    fh.close()
+                    fh = None
+                    try:
+                        part.unlink(missing_ok=True)
+                    except Exception:
+                        pass
+                over = True
+                continue
+            if fh is not None:
+                fh.write(chunk)
+    except Exception:
+        try:
+            if fh is not None:
+                fh.close()
+            part.unlink(missing_ok=True)
+        except Exception:
+            pass
+        return {"ok": False, "error": "文件写入失败"}
+    finally:
+        if fh is not None:
+            try:
+                fh.close()
+            except Exception:
+                pass
+    if over:
+        return {"ok": False, "error": "文件过大（单文件上限 %d MB，可在后端用 TZ_MAX_UPLOAD_MB 调整）"
+                                      % (limit // 1048576)}
+    if total == 0:
+        part.unlink(missing_ok=True)
+        return {"ok": False, "error": "文件为空（可能没有选中文件或读取失败）"}
+    try:
+        part.replace(target)
+    except Exception:
+        part.unlink(missing_ok=True)
+        return {"ok": False, "error": "文件保存失败"}
+    relp = _clean_rel_path(rel)
+    if relp and relp.split("/")[-1] != clean:
+        relp = (relp.rsplit("/", 1)[0] + "/" + clean) if "/" in relp else ""
+    ensure_box(db, cabinetId, shelf, slot)
+    f = File(
+        box_cabinet_id=cabinetId,
+        box_shelf=shelf,
+        box_slot=slot,
+        original_name=clean,
+        relative_path=relp,
+        stored_name=stored,
+        mime=normalize_mime(mime, clean),
+        size=total,
+        uploaded_by=user.id,
+    )
+    db.add(f)
+    db.commit()
+    audit(db, user, "file_upload", f"上传 {clean}（{total} 字节）到 {cabinetId + 1}号柜", client_ip(request))
     return {"ok": True, "file": _file_out(f, ctx, request)}
 
 
@@ -194,6 +326,85 @@ def preview_file(request: Request, file_id: int, page: int = Query(default=1),
     audit(db, user, "file_view", f"预览 {f.original_name}（{f.id}）第{page}页", client_ip(request))
     return Response(content=data, media_type="image/png",
                     headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+
+def _extract_docx_text(data: bytes) -> str:
+    """从 .docx（OOXML/ZIP）的 word/document.xml 抽正文文字。"""
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        name = next((n for n in z.namelist() if n.lower() == "word/document.xml"), None)
+        if not name:
+            raise ValueError("不是 Word 文档（缺少 word/document.xml）")
+        xml = z.read(name).decode("utf-8", "ignore")
+    xml = re.sub(r"</w:p>", "\n", xml)
+    xml = re.sub(r"<w:br[^>]*/>", "\n", xml)
+    xml = re.sub(r"<w:tab[^>]*/>", "\t", xml)
+    xml = re.sub(r"</w:tc>", "\t", xml)
+    text = _html.unescape(re.sub(r"<[^>]+>", "", xml))
+    out = []
+    blank = 0
+    for ln in (l.rstrip() for l in text.split("\n")):
+        if ln.strip():
+            blank = 0
+            out.append(ln)
+        else:
+            blank += 1
+            if blank <= 1:
+                out.append("")
+    return "\n".join(out).strip()
+
+
+@router.get("/{file_id}/text")
+def preview_text(request: Request, file_id: int, ticket: str = Query(default=""),
+                 db: Session = Depends(get_db)):
+    """在线预览用的「文字版」抽取。
+
+    浏览器无法直接渲染 Word（.doc / .docx），这里统一抽出正文文字，供后台
+    「文件管理」与三维前端弹窗显示；图片 / PDF 仍走 /preview 的水印图。
+    """
+    resolved, err_resp = _resolve_file(db, ticket)
+    if err_resp:
+        return err_resp
+    user, f = resolved
+    p = config.UPLOAD_DIR / f.stored_name
+    if not p.exists():
+        return {"ok": False, "error": "文件不存在"}
+    try:
+        data = p.read_bytes()
+    except Exception:
+        return {"ok": False, "error": "文件读取失败"}
+    kind = office_text.sniff(data)
+    ext = Path(f.original_name).suffix.lower()
+    note = ""
+    if kind == "doc":
+        try:
+            text = office_text.extract_doc_text(data)
+        except Exception as e:
+            return {"ok": False, "error": "该 .doc 文件无法解析（可能已加密或格式损坏）：%s" % (e,)}
+        out_kind = "doc"
+        note = "旧版 .doc 在线预览为纯文字内容，排版与图片请下载查看"
+    elif kind == "docx":
+        try:
+            text = _extract_docx_text(data)
+        except Exception as e:
+            return {"ok": False, "error": "该 Word 文件无法解析（可能已加密或格式损坏）：%s" % (e,)}
+        out_kind = "docx"
+        note = "Word 在线预览为纯文字内容，排版与图片请下载查看"
+    elif ext in (".txt", ".md", ".csv", ".json", ".log") or (f.mime or "").startswith("text/"):
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            try:
+                text = data.decode("gbk")
+            except UnicodeDecodeError:
+                text = data.decode("utf-8", "replace")
+        out_kind = "text"
+    else:
+        return {"ok": False, "error": "该格式暂不支持文字预览，请下载查看"}
+    truncated = len(text) > office_text.MAX_TEXT_CHARS
+    if truncated:
+        text = text[: office_text.MAX_TEXT_CHARS]
+    audit(db, user, "file_view", f"预览 {f.original_name}（{f.id}）", client_ip(request))
+    return {"ok": True, "kind": out_kind, "text": text, "note": note, "truncated": truncated}
 
 
 def _watermark_render(f: File, p: Path, page: int, user: User) -> bytes:

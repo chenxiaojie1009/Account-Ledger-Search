@@ -8,7 +8,6 @@
   var results = [];
   var resultIndex = 0;
   var activeKey = null;
-  var markerTimer = null;
   var focusKey = null, focusTimer = null;
   var detailKey = null;
   var recognition = null;
@@ -37,7 +36,7 @@
   }
 
   function fileKindLabel(kind) {
-    return { image: 'IMG', pdf: 'PDF', excel: 'XLS', word: 'DOC', ppt: 'PPT', text: 'TXT', other: 'FILE' }[kind] || 'FILE';
+    return { image: 'IMG', pdf: 'PDF', excel: 'XLS', word: 'DOC', 'word-legacy': 'DOC', ppt: 'PPT', text: 'TXT', other: 'FILE' }[kind] || 'FILE';
   }
 
   /* ---------------- 基础工具 ---------------- */
@@ -48,8 +47,23 @@
     els.toastWrap.appendChild(el);
     setTimeout(function () { el.remove(); }, 2900);
   }
-  function openModal(html) { els.overlayRoot.innerHTML = html; }
+  // 弹窗统一带一层真遮罩（.overlay 本来就写好了，但一直没人用它）：
+  // ① 挡住后面的三维场景，避免弹窗打开时还能误拖场景、Tab 焦点穿到背后；
+  // ② 点击遮罩可按弹窗类型关闭。
+  function openModal(html) {
+    els.overlayRoot.innerHTML = html ? '<div class="overlay" id="modalBackdrop"></div>' + html : '';
+  }
   function closeModal() { els.overlayRoot.innerHTML = ''; }
+
+  // 关闭最上层“可以关”的弹窗；登录 / 强制改密不响应遮罩与 Esc，避免把用户关在门外无路可走
+  function closeTopModal() {
+    if (!els.overlayRoot || !els.overlayRoot.firstChild) return false;
+    var viewerClose = $('#viewerClose');
+    if ($('#viewerModal') && viewerClose) { viewerClose.click(); return true; }
+    if ($('#detailModal')) { closeDetail(); return true; }
+    if ($('#userMenuModal')) { closeModal(); return true; }
+    return false;
+  }
   function escapeHtml(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
@@ -68,6 +82,17 @@
     return (n / 1048576).toFixed(1) + ' MB';
   }
   function layerNo(si) { return 3 - si; }
+
+  // 档案日期文案：空 = 未填写；永久；年份补「年」
+  function archiveDateLabel(v) {
+    var s = String(v == null ? '' : v).trim();
+    if (!s) return '未填写';
+    if (s === '永久' || s === '无期限' || s === '长期' || s === '永久保存') {
+      var cfg = (Store.labelConfig && Store.labelConfig()) || null;
+      return (cfg && cfg.permanentText) || '永久';
+    }
+    return /^\d{4}$/.test(s) ? s + ' 年' : s;
+  }
   function filePreviewMime(f) {
     var m = (f.mime || '').toLowerCase();
     if (m.indexOf('image/') === 0) return 'image';
@@ -183,7 +208,7 @@
           toast('目录配置已更新');
         }
       } catch (e) { /* 网络暂时不可用则跳过本轮 */ }
-    }, 1200000); // 每 20 分钟检查一次后台目录变化
+    }, 60000); // 每分钟检查一次后台目录/颜色/标签样式变化（局域网单请求开销很小）
   }
   function stopCatalogPolling() {
     if (_pollTimer) { clearInterval(_pollTimer); _pollTimer = null; }
@@ -205,6 +230,10 @@
   async function logout() {
     await Store.logout();
     stopCatalogPolling();
+    cancelLocate(false);      // 退出时收起定位高亮 / 标签 / 分页，避免信息残留
+    cancelBoxFocus(false);
+    hidePager();
+    hideFoundTag();
     if (els.searchBar) els.searchBar.classList.add('hidden');
     hideDetailBtn();
     Scene3D.rebuildAll(false);
@@ -326,6 +355,9 @@
     cancelBoxFocus(false);
     focusKey = key;
     showDetailBtn();
+    // 触屏端没有 hover 气泡，点选后必须自己把「名称 + 柜·层」显示出来，
+    // 否则用户点完不知道点到了哪一本（APK 端尤其明显）。
+    showFoundTag();
     Scene3D.flyToBox(key, 1.0, function () {
       if (focusKey === key) Scene3D.setFocusBox(key);
     });
@@ -341,6 +373,7 @@
   function showDetailModal(ci, si, bi) {
     var name = Store.data.cabinets[ci].shelves[si][bi];
     var code = Store.codeOf(ci, si, bi);
+    var dateText = archiveDateLabel(Store.archiveDateOf(ci, si, bi));
     var loc = (ci + 1) + '号柜 · 第 ' + layerNo(si) + ' 层 · 第 ' + (bi + 1) + ' 个';
     openModal(
       '<div class="modal" id="detailModal">' +
@@ -348,6 +381,7 @@
       '<div class="modal-title"><span class="ic-wrap">' + ICON_FILE + '</span>台账详情</div>' +
       '<div class="detail-loc">' + ICON_PIN + '<span>' + escapeHtml(loc) + '</span></div>' +
       '<div class="detail-name-readonly"><b>' + escapeHtml(code) + ' · ' + escapeHtml(name) + '</b></div>' +
+      '<div class="detail-date">档案日期：<b>' + escapeHtml(dateText) + '</b></div>' +
       '<div class="detail-files-head"><span>台账文件</span><span class="file-count" id="fileCount"></span></div>' +
       '<div class="detail-files" id="detailFiles"><span class="shelf-empty">加载中…</span></div>' +
       '<div class="modal-actions" style="justify-content:flex-start"><button class="btn btn-ghost" id="detailClose" type="button">关闭</button></div>' +
@@ -420,6 +454,9 @@
       inner = '<div class="file-excel" data-url="' + escapeHtml(preview) + '"><span class="shelf-empty">正在解析 Excel…</span></div>';
     } else if (kind === 'word') {
       inner = '<div class="file-word" data-url="' + escapeHtml(preview) + '"><span class="shelf-empty">正在解析 Word…</span></div>';
+    } else if (kind === 'word-legacy') {
+      // 旧版 .doc（Word 97-2003）浏览器无法直接渲染，改由后端抽取正文文字
+      inner = '<div class="file-word"><span class="shelf-empty">正在解析 Word 文档…</span></div>';
     } else if (kind === 'ppt') {
       inner = '<div class="file-ppt" data-url="' + escapeHtml(preview) + '"><span class="shelf-empty">正在解析 PPT…</span></div><div class="ppt-note">（PPT 在线预览仅显示每页文字内容）</div>';
     } else {
@@ -455,6 +492,7 @@
     if (kind === 'pdf') initPdfViewer(f);
     if (kind === 'excel') renderExcelPreview(preview);
     if (kind === 'word') renderWordPreview(preview);
+    if (kind === 'word-legacy') renderLegacyWordPreview(f);
     if (kind === 'ppt') renderPptPreview(preview);
     $('#viewerClose').addEventListener('click', function () { openModal(''); showDetailModalFromCache(); });
     $('#viewerModal').addEventListener('click', function (e) { if (e.target === this) $('#viewerClose').click(); });
@@ -554,6 +592,20 @@
     }).catch(function () { var box = $('.file-word'); if (box) box.innerHTML = '<span class="shelf-empty">Word 文件读取失败</span>'; });
   }
 
+  // 旧版 .doc：由后端抽取正文（/api/files/{id}/text），这里只负责展示
+  function renderLegacyWordPreview(f) {
+    var box = $('.file-word');
+    if (!box) return;
+    var url = f.textUrl || (f.url || '').replace('/download', '/text').replace(/[?&]name=[^&]*/, '');
+    fetch(url).then(function (r) { return r.json(); }).then(function (res) {
+      if (!res || res.ok === false) throw new Error((res && res.error) || '无法解析该文档');
+      box.innerHTML = '<pre class="file-doc-text">' + escapeHtml(res.text || '') + '</pre>' +
+        (res.note ? '<div class="ppt-note">（' + escapeHtml(res.note) + (res.truncated ? '；内容较长，仅显示前 30 万字' : '') + '）</div>' : '');
+    }).catch(function (e) {
+      box.innerHTML = '<span class="shelf-empty">该 .doc 无法在线预览：' + escapeHtml(e.message || e) + '，请下载查看</span>';
+    });
+  }
+
   function renderPptPreview(url) {
     fetch(url).then(function (r) { return r.arrayBuffer(); }).then(function (buf) {
       var box = $('.file-ppt');
@@ -598,6 +650,7 @@
     var box = els.searchSuggest;
     if (!box) return;
     if (!q) { hideSuggest(); return; }
+    hidePager();   // 正在输入新关键词：上一个关键词的分页条先收起，避免与建议面板重叠
     var all = [];
     Store.data.cabinets.forEach(function (c, ci) {
       var codes = c.codes || [];
@@ -639,15 +692,18 @@
   }
 
   function locateResult(r) {
+    // 从“输入建议”直接定位时也要清掉之前点选盒子的聚焦状态，
+    // 否则顶部“查看详情”会指向旧盒子（点对了却打开错台账）。
+    cancelBoxFocus(false);
     results = [r];
     resultIndex = 0;
     activeKey = r.ci + '-' + r.si + '-' + r.bi;
+    updatePager();
     Scene3D.flyToBox(activeKey, 1.15, function () {
       if (activeKey !== r.ci + '-' + r.si + '-' + r.bi) return;
       Scene3D.setDimTarget(activeKey);
       Scene3D.showMarker(activeKey);
       showFoundTag();
-      startMarkerTimer();
     });
   }
 
@@ -657,23 +713,65 @@
     suggestIdx = -1;
   }
 
+  /* ---------------- 多命中：第 i / N 处切换 ---------------- */
+  function ensurePager() {
+    if (els.resultPager) return;
+    var el = document.createElement('div');
+    el.className = 'result-pager';
+    el.id = 'resultPager';
+    el.hidden = true;
+    el.innerHTML =
+      '<button type="button" class="pg-btn" id="pgPrev" title="上一处" aria-label="上一处">‹</button>' +
+      '<span class="pg-text" id="pgText"></span>' +
+      '<button type="button" class="pg-btn" id="pgNext" title="下一处" aria-label="下一处">›</button>';
+    document.body.appendChild(el);
+    els.resultPager = el;
+    $('#pgPrev').addEventListener('click', function () { gotoResult(resultIndex - 1); });
+    $('#pgNext').addEventListener('click', function () { gotoResult(resultIndex + 1); });
+  }
+
+  function updatePager() {
+    if (!els.resultPager) return;
+    if (results.length > 1) {
+      $('#pgText').textContent = '第 ' + (resultIndex + 1) + ' / ' + results.length + ' 处';
+      els.resultPager.hidden = false;
+    } else {
+      els.resultPager.hidden = true;
+    }
+  }
+
+  function hidePager() { if (els.resultPager) els.resultPager.hidden = true; }
+
+  function gotoResult(i) {
+    if (results.length < 2) return;
+    resultIndex = (i + results.length) % results.length;
+    showResult(false);
+  }
+
   /* ---------------- 检索 ---------------- */
   function clearSearchInput() {
     if (els.searchInput) els.searchInput.value = '';
     if (els.btnClearSearch) els.btnClearSearch.hidden = true;
+    clearTimeout(suggestTimer);
     hideSuggest();
     cancelLocate(false);
+    cancelBoxFocus(false);   // 清空搜索即回到浏览态：收起“查看详情”，不留指向旧盒子的按钮
     els.searchInput.focus();
   }
 
   function doSearch() {
     var q = els.searchInput.value.trim();
     if (!q) { toast('请输入台账名称', 'warn'); els.searchInput.focus(); return; }
+    clearTimeout(suggestTimer);
     hideSuggest();
     cancelBoxFocus(false);
     cancelLocate(false);
     results = Store.find(q);
-    if (!results.length) { toast('未找到「' + q + '」相关台账', 'warn'); return; }
+    if (!results.length) {
+      hidePager();
+      toast('未找到「' + q + '」相关台账（按台账名称或文档编号查找）', 'warn');
+      return;
+    }
     resultIndex = 0;
     showResult(true);
   }
@@ -682,28 +780,25 @@
     if (!results.length) return;
     var r = results[resultIndex];
     activeKey = r.ci + '-' + r.si + '-' + r.bi;
-    if (results.length > 1) toast('共找到 ' + results.length + ' 处匹配，已定位第 1 处', 'warn');
+    updatePager();
+    if (isFirst && results.length > 1) toast('共找到 ' + results.length + ' 处匹配，可点下方「‹ ›」切换', 'warn');
     Scene3D.flyToBox(activeKey, 1.15, function () {
       if (activeKey !== r.ci + '-' + r.si + '-' + r.bi) return;
       Scene3D.setDimTarget(activeKey);
       Scene3D.showMarker(activeKey);
       showFoundTag();
-      startMarkerTimer();
     });
   }
 
-  function startMarkerTimer() {
-    if (markerTimer) clearTimeout(markerTimer);
-    markerTimer = setTimeout(function () { cancelLocate(true); }, 10000);
-  }
-
+  // 定位状态不再自动收回：用户要照着标签走到柜子前取件，
+  // 10 秒自动飞回总览会把这一步打断。退出定位的显式入口：主页按钮 / 清空搜索 / 点选其它盒子。
   function cancelLocate(restore) {
     var had = activeKey !== null;
-    if (markerTimer) { clearTimeout(markerTimer); markerTimer = null; }
     activeKey = null;
     Scene3D.clearMarker();
     Scene3D.clearDim();
     hideFoundTag();
+    hidePager();
     results = [];
     resultIndex = 0;
     if (restore && had) Scene3D.flyToOverview(1.0);
@@ -805,13 +900,34 @@
     els.toastWrap = $('#toastWrap');
     els.overlayRoot = $('#overlayRoot');
     els.searchSuggest = $('#searchSuggest');
+    ensurePager();
 
     els.btnUser.addEventListener('click', openUserMenu);
     els.btnHome.addEventListener('click', restoreMainView);
     els.btnSearch.addEventListener('click', doSearch);
     els.btnClearSearch.addEventListener('click', clearSearchInput);
+
+    // 点遮罩关闭最上层弹窗（查看器→详情→用户菜单；登录/强制改密不响应）
+    els.overlayRoot.addEventListener('click', function (e) {
+      if (e.target && e.target.id === 'modalBackdrop') closeTopModal();
+    });
+    // Esc 关闭最上层弹窗（原来全前端只有搜索建议用到 Esc，弹窗一律关不掉）
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape') return;
+      if (!els.overlayRoot || !els.overlayRoot.firstChild) return;
+      if (closeTopModal()) {
+        var inp = $('#searchInput');
+        if (inp && !inp.closest('.modal')) inp.focus();
+      }
+    });
     els.searchInput.addEventListener('keydown', function (e) {
       if (e.key === 'Enter') { doSearch(); return; }
+      // 多命中时：← / → 切换上一处 / 下一处（输入建议下拉打开时优先给下拉用）
+      if (!suggestItems.length && results.length > 1 && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        e.preventDefault();
+        gotoResult(resultIndex + (e.key === 'ArrowRight' ? 1 : -1));
+        return;
+      }
       // 键盘上下选择建议
       if (!suggestItems.length) return;
       if (e.key === 'ArrowDown') {
@@ -831,7 +947,12 @@
       clearTimeout(suggestTimer);
       var q = els.searchInput.value.trim();
       if (!q) { hideSuggest(); return; }
-      suggestTimer = setTimeout(function () { buildSuggest(q); }, 180);
+      suggestTimer = setTimeout(function () {
+        // 这 180ms 内用户可能已经点了「查找」/清空，或输入框已失焦：
+        // 那就不要再把建议面板补弹出来（否则会盖住搜索结果，也与分页条叠在一起）
+        if (els.searchInput.value.trim() !== q || document.activeElement !== els.searchInput) return;
+        buildSuggest(q);
+      }, 180);
     });
     els.searchInput.addEventListener('blur', function () {
       setTimeout(hideSuggest, 200);
@@ -867,8 +988,10 @@
   }
 
   function updateFoundTag() {
-    var key = activeKey;
-    if (!key || !els.foundTag || els.foundTag.hidden) return;
+    // 搜索定位用 activeKey，点选聚焦用 focusKey —— 两条路径都要能看到名称与位置
+    var key = activeKey || focusKey;
+    if (!key) { if (els.foundTag) els.foundTag.hidden = true; return; }
+    if (!els.foundTag || els.foundTag.hidden) return;
     var info = Scene3D.boxInfo(key);
     if (!info) return;
     var p = Scene3D.project(key);

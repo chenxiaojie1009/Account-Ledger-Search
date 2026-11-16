@@ -68,7 +68,10 @@ LOGIN_LOCK_SECONDS = int(os.environ.get('TZ_LOGIN_LOCK_SECONDS', '900'))
 REQ_RATE_LIMIT = int(os.environ.get('TZ_REQ_RATE_LIMIT', '600'))
 
 # ---- 上传 / 备份 ----
-MAX_UPLOAD_BYTES = int(os.environ.get('TZ_MAX_UPLOAD_MB', '25')) * 1024 * 1024
+# 单文件上限（流式上传，落到磁盘前不会整包进内存）
+MAX_UPLOAD_BYTES = int(os.environ.get('TZ_MAX_UPLOAD_MB', '100')) * 1024 * 1024
+# 兼容旧的 base64(JSON) 上传接口：base64 会让体积膨胀 4/3 且整包进内存，这里再收紧一层
+MAX_UPLOAD_JSON_BYTES = min(MAX_UPLOAD_BYTES, int(os.environ.get('TZ_MAX_UPLOAD_JSON_MB', '32')) * 1024 * 1024)
 MAX_BACKUP_BYTES = int(os.environ.get('TZ_MAX_BACKUP_MB', '200')) * 1024 * 1024
 MAX_RESTORE_FILES = int(os.environ.get('TZ_MAX_RESTORE_FILES', '2000'))
 
@@ -104,6 +107,24 @@ CABINET_COUNT = 6
 SHELF_COUNT = 3
 CABINET_DOORS = ['double', 'double', 'single', 'double', 'double', 'single']
 DEFAULT_BOXES_PER_SHELF = 15
-MAX_BOXES_PER_SHELF = 40
-DEFAULT_SHELF_COLORS = ['#E5484D', '#FF8A3D', '#F5C93C']
+MAX_BOXES_PER_SHELF = 60
+# 每层档案盒的“粉色”：三维场景用它生成档案盒侧面标签的主色，
+# 默认取实拍照片里的浅粉（#E6B8B8），后台可按层改色。
+DEFAULT_SHELF_COLORS = ['#E6B8B8', '#E6B8B8', '#E6B8B8']
 MAX_CABINETS = 20
+
+# ---- 档案盒标签样式（后台可改，全局生效）----
+# 标签顶部的单位 logo 是固定资源（www/img/logo.png），不在这里配置。
+# 顶层键名同时是 API 字段名，改动需同步 schemas/services/前端与 Node 版后端。
+DEFAULT_LABEL_CONFIG = {
+    'codeLabel': '编 号',                    # “编号”小标题
+    'dateLabel': '档案日期',                 # “档案日期”小标题
+    'permanentText': '永久',                 # 档案日期选“永久”时显示的文字
+    'department': '运行检修部',              # 标签底部部门
+    'team': '检修班',                        # 标签底部班组
+}
+LABEL_TEXT_MAX = 40
+
+# 档案日期取值：空 = 未填写；'永久' = 永久保存；其余为 4 位年份（如 '2026'）
+ARCHIVE_DATE_PERMANENT = '永久'
+ARCHIVE_DATE_MAX = 16
