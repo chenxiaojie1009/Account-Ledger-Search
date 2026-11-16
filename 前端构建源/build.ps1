@@ -12,9 +12,14 @@ param([string]$FinalName = '', [string]$Target = 'winexe')
 $ErrorActionPreference = 'Stop'
 
 # ---- config ----
-$wwwDir = 'D:\DSH\Account-Ledger-Search-main\Account-Ledger-Search-main\www'
-$outDir = 'D:\DSH\Account-Ledger-Search-main'
+# 路径全部相对脚本位置推导，换机器/换目录都能用（仓库根 = 本脚本上一级）
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$wwwDir = Join-Path $repoRoot 'www'
+$outDir = $repoRoot
 # ----------------
+
+if (-not (Test-Path -LiteralPath $wwwDir)) { throw "www dir not found: $wwwDir" }
+if (-not (Test-Path -LiteralPath $outDir)) { throw "out dir not found: $outDir" }
 
 $srcDir = $PSScriptRoot
 $tmpDir = Join-Path $srcDir 'build_tmp'
