@@ -369,13 +369,19 @@ def _validate_backup_manifest(manifest: dict) -> Optional[str]:
     cabinets = manifest.get("cabinets")
     if not isinstance(cabinets, list) or not (1 <= len(cabinets) <= config.MAX_CABINETS):
         return "备份缺少有效的柜体配置"
-    if not isinstance(manifest.get("files"), list) or len(manifest["files"]) > config.MAX_RESTORE_FILES:
+    # 兼容旧版备份（v1/v2/v3）：当时不写 files / users，缺失就按空处理
+    files = manifest.get("files")
+    if files is None:
+        files = []
+    elif not isinstance(files, list) or len(files) > config.MAX_RESTORE_FILES:
         return "备份文件数量异常"
     users = manifest.get("users")
-    if not isinstance(users, list) or len(users) > 500:
+    if users is None:
+        users = []
+    elif not isinstance(users, list) or len(users) > 500:
         return "备份用户数据异常"
     # 文件条目必须引用 zip 内 files/ 前缀的安全路径
-    for fm in manifest["files"]:
+    for fm in files:
         sn = fm.get("storedName", "")
         if not (isinstance(sn, str) and sn.startswith("files/")
                 and ".." not in sn and not sn.startswith("/") and not sn.startswith("\\")):
@@ -441,8 +447,8 @@ def restore_from_backup(db: Session, zf: zipfile.ZipFile, manifest: dict) -> Non
             if info.file_size > config.MAX_UPLOAD_BYTES:
                 continue
             total_bytes += info.file_size
-            if total_bytes > config.MAX_BACKUP_BYTES:
-                raise ValueError("备份文件过大")
+            if total_bytes > config.MAX_RESTORE_BYTES:
+                raise ValueError("备份解压后过大")
             content = zf.read(info)
         except (KeyError, ValueError) as e:
             if isinstance(e, ValueError):

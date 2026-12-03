@@ -335,6 +335,24 @@ ensureColumn('boxes', 'code', "ALTER TABLE boxes ADD COLUMN code TEXT NOT NULL D
 ensureColumn('boxes', 'archive_date', "ALTER TABLE boxes ADD COLUMN archive_date TEXT NOT NULL DEFAULT ''");
 ensureColumn('cabinets', 'shelf_colors', "ALTER TABLE cabinets ADD COLUMN shelf_colors TEXT");
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_sid ON sessions(sid)'); } catch (e) { /* ignore */ }
+
+// 兼容性检查：Python 版后端（TaizhangBackend.exe）建的库没有 users.salt 列，
+// Node 版用 scrypt+盐校验密码，直接读这种库会在启动时崩溃且无任何提示（双击启动时最容易被误判为“没反应”）。
+try {
+  const userCols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+  if (userCols.length && !userCols.includes('salt')) {
+    const msg = [
+      '[台账查找] 启动失败：data/app.db 是 Python 版后端（TaizhangBackend.exe）创建的，',
+      'Node 版后端不能直接使用这个数据库。',
+      '  - 继续用这份数据：请改用 TaizhangBackend.exe（推荐），或运行 python -m backend.main',
+      '  - 只想先跑起来：把 data/app.db 改名备份后重新启动（原数据仍在备份文件里）',
+      ''
+    ].join('\n');
+    try { fs.writeFileSync(path.join(DATA_DIR, 'backend-start.log'), msg); } catch (e2) { /* ignore */ }
+    console.error(msg);
+    process.exit(2);
+  }
+} catch (e) { /* ignore */ }
 try { db.prepare("UPDATE sessions SET sid = lower(hex(randomblob(12))) WHERE sid IS NULL OR sid = ''").run(); } catch (e) { /* ignore */ }
 try { db.prepare("UPDATE sessions SET expires_at = datetime('now','+7 days') WHERE expires_at IS NULL OR expires_at = ''").run(); } catch (e) { /* ignore */ }
 

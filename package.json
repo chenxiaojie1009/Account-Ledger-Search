@@ -1,17 +1,21 @@
 {
   "name": "taizhang-sim",
-  "version": "4.1.0",
+  "version": "5.0.1",
   "description": "台账位置查找仿真系统",
   "private": true,
   "scripts": {
     "start": "node server.js",
     "start:web": "http-server www -p 10500 -c-1",
     "qa": "node tools/qa.js",
+    "version": "node tools/version.js show",
+    "version:sync": "node tools/version.js sync",
+    "version:bump": "node tools/version.js bump",
     "cap:sync": "cap sync android",
     "cap:sync:ios": "cap sync ios",
     "cap:open:ios": "cap open ios",
-    "build:apk": "cd android && gradlew.bat assembleDebug",
-    "harmony:sync": "node tools/sync-harmony.js"
+    "build:apk": "node tools/version.js next --quiet && cd android && gradlew.bat assembleDebug",
+    "harmony:sync": "node tools/sync-harmony.js",
+    "harmony:build": "node tools/build-hap.js"
   },
   "dependencies": {
     "@capacitor/android": "6.2.0",

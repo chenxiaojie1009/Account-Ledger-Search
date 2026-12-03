@@ -1552,25 +1552,45 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
   function restoreBackup(file) {
     var msg = $('#backupMsg');
     msg.textContent = '';
-    var reader = new FileReader();
-    reader.onload = function () {
-      var base64 = String(reader.result).split(',')[1] || '';
-      var btn = $('#backupUpBtn');
-      btn.disabled = true; btn.textContent = '还原中…';
-      api('POST', '/api/backup/restore', { dataBase64: base64, filename: file.name }).then(function (r) {
-        catalog = r.cabinets;
-        toast('还原成功');
-        renderDir();
-        if (curTab === 'files') renderFileFilters();
-        btn.disabled = false; btn.innerHTML = '选择备份文件还原';
-      }).catch(function (e) {
-        msg.textContent = e.message || '还原失败';
-        btn.disabled = false; btn.innerHTML = '选择备份文件还原';
-        toast('还原失败', 'err');
-      });
+    var btn = $('#backupUpBtn');
+    btn.disabled = true; btn.textContent = '上传中…';
+    var done = function () { btn.disabled = false; btn.innerHTML = '选择备份文件还原'; };
+    // 直接上传 zip（不再把文件转成 base64）：几百 MB 的备份也能还原
+    var xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/backup/restore-upload');
+    xhr.setRequestHeader('Content-Type', 'application/zip');
+    if (token) xhr.setRequestHeader('Authorization', 'Bearer ' + token);
+    xhr.upload.onprogress = function (e) {
+      if (e.lengthComputable) {
+        btn.textContent = '上传中 ' + Math.min(99, Math.round(e.loaded / e.total * 100)) + '%';
+      }
     };
-    reader.onerror = function () { toast('读取文件失败', 'err'); };
-    reader.readAsDataURL(file);
+    xhr.onload = function () {
+      done();
+      var data = null;
+      try { data = JSON.parse(xhr.responseText); } catch (e) { data = null; }
+      if (xhr.status < 200 || xhr.status >= 300) {
+        var detail = data && (data.error || data.detail);
+        msg.textContent = detail ? String(detail) : ('还原失败：HTTP ' + xhr.status);
+        toast('还原失败', 'err');
+        return;
+      }
+      if (data && data.ok === false) {
+        msg.textContent = data.error || '还原失败';
+        toast('还原失败', 'err');
+        return;
+      }
+      catalog = data.cabinets;
+      toast('还原成功');
+      renderDir();
+      if (curTab === 'files') renderFileFilters();
+    };
+    xhr.onerror = function () {
+      done();
+      msg.textContent = '上传失败：网络中断（备份文件过大时请确认电脑和平板在同一局域网、后端未被重启）';
+      toast('还原失败', 'err');
+    };
+    xhr.send(file);
   }
   $('#backupDownBtn').addEventListener('click', downloadBackup);
   $('#backupUpBtn').addEventListener('click', function () { $('#backupFile').click(); });
