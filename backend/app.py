@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
@@ -19,7 +19,7 @@ from backend.routers import files as files_router
 from backend.routers import users as users_router
 from backend.security import client_ip, hash_password, ip_allowed, request_allowed, verify_password
 
-VERSION = "4.1.0"
+VERSION = "5.0.1"
 
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -135,7 +135,11 @@ def create_app() -> FastAPI:
 
     @app.get("/", include_in_schema=False)
     def root():
-        # 根地址自动跳到后台管理网页，避免误以为 10600 没有页面
+        # 根地址直接打开三维前端页面（www）；后台管理仍在 /admin 下。
+        # 没有 www 资源时才退回后台管理，避免打不开任何页面。
+        index = WWW_DIR / "index.html"
+        if index.exists():
+            return FileResponse(index, headers={"Cache-Control": "no-store"})
         return RedirectResponse("/admin")
 
     app.include_router(auth_router.router)
@@ -151,5 +155,11 @@ def create_app() -> FastAPI:
     # 三维定位前端（www）：鸿蒙/浏览器同源加载入口，避免跨域
     if WWW_DIR.exists():
         app.mount("/www", StaticFiles(directory=str(WWW_DIR), html=True), name="www")
+        # 根地址直接打开三维前端时，index.html 里的 js/、css/、img/ 是相对路径，
+        # 这里把这些目录也挂到根下，否则会出现“页面能打开但白屏/样式脚本 404”。
+        for _sub in ("css", "js", "img"):
+            _dir = WWW_DIR / _sub
+            if _dir.is_dir():
+                app.mount("/" + _sub, StaticFiles(directory=str(_dir)), name="www-" + _sub)
 
     return app

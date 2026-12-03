@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.taizhang.sim",
     "vendor": "taizhang",
-    "versionCode": 4010000,
-    "versionName": "4.1.0",
+    "versionCode": 5000015,
+    "versionName": "5.0.1",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }

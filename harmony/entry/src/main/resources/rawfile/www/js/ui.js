@@ -378,13 +378,17 @@
     openModal(
       '<div class="modal" id="detailModal">' +
       '<div class="modal-card detail-card">' +
+      '<div class="detail-head">' +
       '<div class="modal-title"><span class="ic-wrap">' + ICON_FILE + '</span>台账详情</div>' +
+      '<button class="modal-x" id="detailClose" type="button" aria-label="关闭详情" title="关闭（Esc）">×</button>' +
+      '</div>' +
+      '<div class="detail-body">' +
       '<div class="detail-loc">' + ICON_PIN + '<span>' + escapeHtml(loc) + '</span></div>' +
       '<div class="detail-name-readonly"><b>' + escapeHtml(code) + ' · ' + escapeHtml(name) + '</b></div>' +
       '<div class="detail-date">档案日期：<b>' + escapeHtml(dateText) + '</b></div>' +
       '<div class="detail-files-head"><span>台账文件</span><span class="file-count" id="fileCount"></span></div>' +
       '<div class="detail-files" id="detailFiles"><span class="shelf-empty">加载中…</span></div>' +
-      '<div class="modal-actions" style="justify-content:flex-start"><button class="btn btn-ghost" id="detailClose" type="button">关闭</button></div>' +
+      '</div>' +
       '</div></div>'
     );
     $('#detailClose').addEventListener('click', closeDetail);

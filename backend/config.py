@@ -73,6 +73,8 @@ MAX_UPLOAD_BYTES = int(os.environ.get('TZ_MAX_UPLOAD_MB', '100')) * 1024 * 1024
 # 兼容旧的 base64(JSON) 上传接口：base64 会让体积膨胀 4/3 且整包进内存，这里再收紧一层
 MAX_UPLOAD_JSON_BYTES = min(MAX_UPLOAD_BYTES, int(os.environ.get('TZ_MAX_UPLOAD_JSON_MB', '32')) * 1024 * 1024)
 MAX_BACKUP_BYTES = int(os.environ.get('TZ_MAX_BACKUP_MB', '200')) * 1024 * 1024
+# 还原（导入备份）上限：旧备份可能几百 MB，单独放开；默认 1GB，可用 TZ_MAX_RESTORE_MB 调整
+MAX_RESTORE_BYTES = int(os.environ.get('TZ_MAX_RESTORE_MB', '1024')) * 1024 * 1024
 MAX_RESTORE_FILES = int(os.environ.get('TZ_MAX_RESTORE_FILES', '2000'))
 
 # ---- 访问控制 ----

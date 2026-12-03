@@ -453,7 +453,44 @@ input, textarea { user-select: text; -webkit-user-select: text; }
 /* ============================================================
    台账详情
    ============================================================ */
-.detail-card { width: min(580px, calc(100vw - 40px)); max-height: 86vh; overflow-y: auto; }
+.detail-card {
+  width: min(580px, calc(100vw - 40px));
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* 详情头部固定在顶部：内容再长，「关闭」按钮也一直可见 */
+.detail-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  margin-bottom: 2px;
+  background: inherit;
+}
+.detail-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-right: 2px; }
+.modal-x {
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: rgba(255,255,255,.9);
+  color: var(--text-2);
+  font-size: 22px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background .2s ease, color .2s ease, transform .2s ease;
+}
+.modal-x:hover { background: var(--line); color: var(--text); }
+.modal-x:active { transform: scale(.95); }
 .detail-loc {
   display: inline-flex; align-items: center; gap: 6px;
   margin-top: 12px; padding: 6px 14px;
@@ -697,4 +734,3 @@ input, textarea { user-select: text; -webkit-user-select: text; }
   line-height: 1.85;
   color: var(--text);
 }
-

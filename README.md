@@ -1,4 +1,4 @@
-# 台账查找系统 v4.1.0
+# 台账查找系统 v5.0.1
 
 基于 Three.js 的台账位置查找仿真系统，前端连接服务器数据库，支持目录统一维护、文件上传与查看、用户与权限管理。
 
@@ -44,9 +44,9 @@ npm run qa                 # 端到端 QA（需先启动后端 10600 与 start:w
 
 默认管理员账号：**admin**，初始密码 **123456**（**仅出厂值**：系统首次登录后会强制改成新密码，现场请以管理员实际下发的密码为准）。新密码要求**至少 8 位且同时包含字母和数字**。可在「用户」页继续新增账号。
 
-## 内网安全（v3.0 起，当前 v4.0.1）
+## 内网安全（v3.0 起，当前 v5.0.1）
 
-针对“防止通过内网偷取资料”，后端做了以下加固（Python 版与 Node 版行为一致，当前 v4.1.0）：
+针对“防止通过内网偷取资料”，后端做了以下加固（Python 版与 Node 版行为一致，当前 v5.0.1）：
 
 - **默认密码强制修改**：admin / 123456 首次登录后必须改成新密码才能使用任何功能；其它接口在改密前一律返回 403。
 - **服务端会话**：登录令牌对应服务器会话记录，登出 / 改密 / 删号 / 被重置密码都会立即吊销，不再有“假登出”。令牌默认 7 天过期（`TZ_TOKEN_TTL_DAYS`）。
@@ -79,7 +79,8 @@ npm run qa                 # 端到端 QA（需先启动后端 10600 与 start:w
 ## 服务器地址
 
 - 后端数据服务（APK 使用）：`http://<服务器IP>:10600`。
-- 后台管理网页：`http://<服务器IP>:10600/admin`（输入 `http://<服务器IP>:10600` 会自动跳转；账号 admin，密码为管理员实际下发的密码，出厂值 123456 首次登录即被要求修改）。
+- 三维前端网页：`http://<服务器IP>:10600/`（根地址直接打开三维台账界面，电脑上也能像 APK 一样浏览）。
+- 后台管理网页：`http://<服务器IP>:10600/admin`（账号 admin，密码为管理员实际下发的密码，出厂值 123456 首次登录即被要求修改）。
 - 电脑端三维前端（EXE 内置页面）：`http://127.0.0.1:10500`（双击 `台账查找前端.exe` 自动打开；局域网内其他设备用 `http://<本机IP>:10500`，此时界面会把「后端地址」自动填成同一个 IP）。
 - Android App（APK）：登录时「后端地址」必须手填 `http://<电脑IP>:10600`（APK 在手机本机运行，不会自动填电脑 IP）。
 
@@ -140,3 +141,30 @@ npm run cap:open:ios
   4. 打开 App，登录界面「后端地址」填 http://192.168.1.5:10600。
   5. 登录后即可查看三维柜子、搜索台账、查看文件（只读，后台管理请用网页 /admin）。
 ```
+
+## 版本管理与打包
+
+版本号只维护两个文件，其余位置由脚本自动写入：
+
+- `VERSION`：语义化版本号（当前 `5.0.0`），发版改这里。
+- `build-number.txt`：打包构建号，每打一次包自动 +1，用来生成 Android / 鸿蒙的 `versionCode`（升级安装靠它判断新旧）。
+
+```bash
+npm run version             # 查看当前版本、构建号、两端 versionCode
+npm run version:sync        # 把 VERSION 写入 package.json、package-lock.json、
+                            # android/app/build.gradle、harmony/AppScope/app.json5、README
+npm run version:bump        # 版本号 +1（patch：5.0.0 → 5.0.1）并同步
+node tools/version.js bump minor   # minor：5.0.0 → 5.1.0
+node tools/version.js bump major   # major：5.0.0 → 6.0.0
+```
+
+打包命令会自动递增构建号，产物按版本命名放进 `dist/`：
+
+| 命令 | 产物 |
+| ---- | ---- |
+| `npm run build:apk`（Windows 也可双击 `build_apk.bat`） | `dist/taizhang-v<版本>-debug.apk` |
+| `npm run harmony:build` | `dist/taizhang-v<版本>-harmony-signed.hap`、`-unsigned.hap` |
+
+- Android `versionCode` = 构建号；鸿蒙 `versionCode` = 主版本 × 1,000,000 + 构建号（例如 v5.0.0 第 12 次构建 → 5000012）。
+- `npm run harmony:build` 会自动查找 DevEco Studio（默认 `D:\STUDIO\DevEco Studio`，可用环境变量 `DEVECO_HOME` 指定），在临时目录构建，不往 `harmony/` 里装依赖。
+- 在 DevEco Studio 里手动打包前，先跑一次 `npm run version:sync`，让 `app.json5` 的版本号保持最新。

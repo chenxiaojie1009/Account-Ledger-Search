@@ -5,7 +5,15 @@
 *.apk
 *.aab
 dist/
-deploy/
+# deploy 只提交脚本和说明：EXE、运行数据、监控日志不入库
+deploy/*
+!deploy/*.bat
+!deploy/*.vbs
+!deploy/*.ps1
+!deploy/*.txt
+deploy/data/
+deploy/监控日志.txt
+deploy/监控进程.pid
 backend/build/
 backend/dist/
 node_modules/
