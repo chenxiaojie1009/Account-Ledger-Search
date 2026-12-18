@@ -49,7 +49,7 @@ if "%APPVER%"=="" (
   pause
   exit /b 1
 )
-echo 本次版本: v%APPVER%
+echo 本次版本: %APPVER%
 
 echo.
 echo [1/4] 同步最新网页资源到 Android 工程...
@@ -66,13 +66,13 @@ cd ..
 echo.
 echo [3/4] 复制 APK 到 dist 目录...
 if not exist dist mkdir dist
-copy /Y android\app\build\outputs\apk\debug\app-debug.apk dist\taizhang-v%APPVER%-debug.apk >nul
+copy /Y android\app\build\outputs\apk\debug\app-debug.apk dist\taizhang-%APPVER%-debug.apk >nul
 
 echo.
 echo ============================================
 echo   构建完成！
-echo   版本: v%APPVER%
-echo   APK 位置: dist\taizhang-v%APPVER%-debug.apk
+echo   版本: %APPVER%
+echo   APK 位置: dist\taizhang-%APPVER%-debug.apk
 echo ============================================
 pause
 exit /b 0

@@ -1,10 +1,10 @@
-# 台账查找系统 v5.0.1
+# 台账查找系统 V261218
 
-本次归档为前端第 19 版，配套 Python 后端为 v5.1.0。仓库包含可构建源码。安装包、业务数据库、附件和本机签名材料单独保存。
+[下载安卓平板 APK 和 Windows 安装包](https://github.com/chenxiaojie1009/Account-Ledger-Search/releases/latest)。本仓库只包含可构建源码，不含业务数据、附件或个人签名材料。
 
-## 复现第 19 版
+## 构建本次发布
 
-以下命令在 Windows 项目根目录运行。Android 构建需安装 Android SDK 和 JDK，并配置环境变量。此处保留构建号 19 和平板包名 `com.taizhang.sim.tablet`。
+以下命令在 Windows 项目根目录运行。Android 构建需安装 Android SDK 和 JDK，并配置环境变量。本次构建号为 20，平板包名为 `com.taizhang.sim.tablet`。
 
 ```powershell
 npm ci
@@ -19,7 +19,7 @@ Set-Location ..
 - 运行后端时使用独立的 `data` 目录。新安装包不包含任何已有台账数据。旧环境升级前请先备份完整数据目录。
 - 鸿蒙签名字段已清空，使用 DevEco Studio 配置自己的签名。构建前运行 `npm run harmony:sync` 生成网页资源。提交前请移除本机签名信息。
 
-下方通用的版本同步脚本会一并改写后端版本。复现本次前后端版本不同的组合时，请使用以上命令。
+产品版本由 VERSION 管理。后端独立维护升级协议使用的数字版本 5.1.0，健康检查接口另有 displayVersion 字段显示产品版本。
 
 基于 Three.js 的台账位置查找仿真系统，前端连接服务器数据库，支持目录统一维护、文件上传与查看、用户与权限管理。
 
@@ -30,7 +30,7 @@ Set-Location ..
 - **双重名称 + 档案日期**：每个台账显示「文档编号（横向）+ 台账名称（竖向）」，编号由后台维护，留空时自动按层内序号显示（01、02 …）；**档案日期**逐个档案盒填写，可选 4 位年份（如 `2026`，标签上显示为「2026 年」）、「永久」，或留空不显示。搜索支持编号与名称。
 - **浏览档案柜**　点下方柜号可拉近对应的柜子。点「台账目录」可按柜号、层数和序号选盒，第一层在最上面。右上角的取景按钮可对准当前档案盒或柜子。
 - **一键还原**　点右上角「一键还原」或底部「总览」可结束语音和搜索，收回突出显示的盒子，恢复整排柜子的初始视角。只改变当前画面，后台目录、附件和账号都保持原样。
-- **语音查找**　安卓平板版从第 19 版起使用当前输入法。点搜索栏麦克风后，在键盘上点语音键，说出台账名称或编号，再点「查找」或匹配建议。语音权限由输入法管理。网页版仍使用浏览器的语音识别，需要 HTTPS 或本机回环地址。
+- **语音查找**　安卓平板版使用当前输入法。点搜索栏麦克风后，在键盘上点语音键，说出台账名称或编号，再点「查找」或匹配建议。语音权限由输入法管理。网页版仍使用浏览器的语音识别，需要 HTTPS 或本机回环地址。
 - **文件夹上传**　管理员或编辑在电脑后台「文件管理」选择档案柜、层和台账，点「上传文件夹」或把文件夹拖进上传区。文件会逐个上传并保留相对路径，空文件夹不会单独创建。单文件大小以当前后台的上传区提示或登录后的 `/api/files/limits` 为准。部署程序与源码版本的默认值可能不同。
 - **搜索定位**　在顶部输入名称或编号，包括盒面自动生成的序号。点搜索建议或「查找」即可定位。底部显示所选台账的名称、编号、柜号、层数及第几个，点左右箭头切换匹配结果。直接点盒时，左右箭头按本层顺序切换。
 - **查看详情**　定位后直接点底部的「查看详情」可查档案日期及附件。预览文件后点「返回详情」或使用 Android 返回键逐层返回。关闭详情后保留定位，点「×」退出定位，点「总览」回到整排柜子。文件下载权限仍由服务器控制。
@@ -70,9 +70,9 @@ npm run qa                 # 仅限独立测试库，会改测试密码和目录
 
 默认管理员账号：**admin**，初始密码 **123456**（**仅出厂值**：系统首次登录后会强制改成新密码，现场请以管理员实际下发的密码为准）。新密码要求**至少 8 位且同时包含字母和数字**。可在「用户」页继续新增账号。
 
-## 内网安全（v3.0 起，当前 v5.0.1）
+## 内网安全
 
-针对“防止通过内网偷取资料”，后端做了以下加固（Python 版与 Node 版行为一致，当前 v5.0.1）：
+针对“防止通过内网偷取资料”，后端做了以下加固（Python 版与 Node 版行为一致）：
 
 - **默认密码强制修改**：admin / 123456 首次登录后必须改成新密码才能使用任何功能；其它接口在改密前一律返回 403。
 - **服务端会话**：登录令牌对应服务器会话记录，登出 / 改密 / 删号 / 被重置密码都会立即吊销，不再有“假登出”。令牌默认 7 天过期（`TZ_TOKEN_TTL_DAYS`）。
@@ -174,25 +174,25 @@ npm run cap:open:ios
 
 版本号只维护两个文件，其余位置由脚本自动写入：
 
-- `VERSION` 保存前端语义化版本号，当前为 `5.0.1`。
+- `VERSION` 使用大写 V 加六位数字，例如 V261218。npm 与 iOS 的数字版本对应 26.12.18。
 - `build-number.txt`：打包构建号，每打一次包自动 +1，用来生成 Android / 鸿蒙的 `versionCode`（升级安装靠它判断新旧）。
 
 ```bash
 npm run version             # 查看当前版本、构建号、两端 versionCode
 npm run version:sync        # 把 VERSION 写入 package.json、package-lock.json、
                             # android/app/build.gradle、harmony/AppScope/app.json5、README
-npm run version:bump        # 版本号 +1（patch：5.0.0 → 5.0.1）并同步
-node tools/version.js bump minor   # minor：5.0.0 → 5.1.0
-node tools/version.js bump major   # major：5.0.0 → 6.0.0
+npm run version:bump        # 版本号 +1（V261218 → V261219）并同步
+node tools/version.js bump minor   # V261218 → V261300
+node tools/version.js bump major   # V261218 → V270000
 ```
 
 打包命令会自动递增构建号，产物按版本命名放进 `dist/`：
 
 | 命令 | 产物 |
 | ---- | ---- |
-| `npm run build:apk`（Windows 也可双击 `build_apk.bat`） | `dist/taizhang-v<版本>-debug.apk` |
-| `npm run harmony:build` | `dist/taizhang-v<版本>-harmony-signed.hap`、`-unsigned.hap` |
+| `npm run build:apk`（Windows 也可双击 `build_apk.bat`） | `dist/taizhang-<版本>-debug.apk` |
+| `npm run harmony:build` | `dist/taizhang-<版本>-harmony-signed.hap`、`-unsigned.hap` |
 
-- Android `versionCode` = 构建号；鸿蒙 `versionCode` = 主版本 × 1,000,000 + 构建号（例如 v5.0.0 第 12 次构建 → 5000012）。
+- Android `versionCode` = 构建号；鸿蒙 `versionCode` = 主版本 × 1,000,000 + 构建号（例如 V261218 第 20 次构建 → 26000020）。
 - `npm run harmony:build` 会自动查找 DevEco Studio（默认 `D:\STUDIO\DevEco Studio`，可用环境变量 `DEVECO_HOME` 指定），在临时目录构建，不往 `harmony/` 里装依赖。
 - 在 DevEco Studio 里手动打包前，先跑一次 `npm run version:sync`，让 `app.json5` 的版本号保持最新。

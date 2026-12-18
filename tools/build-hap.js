@@ -100,7 +100,7 @@ function main() {
   log('DevEco Studio: ' + deveco);
 
   const ver = version(!process.argv.includes('--no-bump'));
-  log('版本: v' + ver);
+  log('版本: ' + ver);
   syncWeb();
 
   const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'taizhang-hap-'));
@@ -136,11 +136,11 @@ function main() {
     if (!fs.existsSync(signed)) fail('没有找到签名后的 HAP: ' + signed);
 
     fs.mkdirSync(distDir, { recursive: true });
-    const signedDest = path.join(distDir, 'taizhang-v' + ver + '-harmony-signed.hap');
+    const signedDest = path.join(distDir, 'taizhang-' + ver + '-harmony-signed.hap');
     fs.copyFileSync(signed, signedDest);
     log('已生成: dist/' + path.basename(signedDest));
     if (fs.existsSync(unsigned)) {
-      const unsignedDest = path.join(distDir, 'taizhang-v' + ver + '-harmony-unsigned.hap');
+      const unsignedDest = path.join(distDir, 'taizhang-' + ver + '-harmony-unsigned.hap');
       fs.copyFileSync(unsigned, unsignedDest);
       log('已生成: dist/' + path.basename(unsignedDest));
     }

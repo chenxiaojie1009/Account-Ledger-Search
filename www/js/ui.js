@@ -140,7 +140,7 @@
       '<div class="modal" id="loginModal">' +
         '<div class="landscape" aria-hidden="true"></div>' +
         '<div class="login-brand"><img src="img/logo.png" alt="福建中闽海上风电有限公司">' +
-        '<div class="login-heading"><h1>台账查找</h1><p>三维档案定位系统</p></div></div>' +
+        '<div class="login-heading"><h1>台账查找</h1><p>三维档案定位系统 · V261218</p></div></div>' +
         '<form class="modal-card login-card" id="loginForm">' +
         '<h2>用户登录</h2>' +
         '<label class="field-label" for="userInput">用户名</label>' +

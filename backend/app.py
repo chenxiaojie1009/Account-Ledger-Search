@@ -22,7 +22,9 @@ from backend.routers import users as users_router
 from backend import upgrade_api
 from backend.security import client_ip, hash_password, ip_allowed, request_allowed, verify_password
 
+# 后端升级协议按三段式版本校验，产品版本单独展示。
 VERSION = "5.1.0"
+DISPLAY_VERSION = "V261218"
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
@@ -192,6 +194,7 @@ def create_app() -> FastAPI:
         token = os.environ.get("TZ_LAUNCH_NONCE", "")
         # Random identity differentiates this actual API from a different program on the same port.
         return {"ok": True, "service": "taizhang-backend", "version": VERSION, "pid": os.getpid(),
+                "displayVersion": DISPLAY_VERSION,
                 "started": getattr(request.app.state, "started", 0), "probe": probe,
                 "managed": bool(request.app.state.managed_update), "identity": token if probe or request.app.state.managed_update else ""}
 

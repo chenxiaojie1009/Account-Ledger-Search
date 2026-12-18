@@ -3,7 +3,7 @@
  * 统一版本号管理（Android APK / HarmonyOS HAP / 前端包）
  *
  * 版本来源:
- *   VERSION           —— 语义化版本号，如 5.0.0（人工维护）
+ *   VERSION           —— 对外版本号，如 V261218（两位一组）
  *   build-number.txt  —— 打包构建号（整数，每次打包自动 +1）
  *
  * 作用:
@@ -16,7 +16,7 @@
  *   node tools/version.js sync            把当前版本写入各配置文件
  *   node tools/version.js next            构建号 +1 并写入各配置文件，输出版本号（打包脚本调用）
  *   node tools/version.js bump [patch|minor|major]
- *                                         升级语义化版本（同时构建号 +1）并写入
+ *                                         将末段、中段或首段加一，并递增构建号
  */
 'use strict';
 
@@ -42,16 +42,19 @@ function writeText(file, text) {
 
 function readVersion() {
   const raw = readText(VERSION_FILE, '').trim();
-  const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(raw);
+  const m = /^V(\d{2})(\d{2})(\d{2})$/.exec(raw);
   if (!m) {
-    console.error('[version] VERSION 文件内容无效，应为 x.y.z，实际为: ' + JSON.stringify(raw));
+    console.error('[version] VERSION 应为大写 V 加六位数字，例如 V261218');
     process.exit(1);
   }
-  return { text: raw, major: +m[1], minor: +m[2], patch: +m[3] };
+  const [major, minor, patch] = m.slice(1).map(Number);
+  return { text: raw, major, minor, patch, numeric: [major, minor, patch].join('.') };
 }
 
 function writeVersion(v) {
-  writeText(VERSION_FILE, v.major + '.' + v.minor + '.' + v.patch + '\n');
+  const parts = [v.major, v.minor, v.patch];
+  if (parts.some(n => n > 99)) throw new Error('每段最多两位，请手动设置 VERSION');
+  writeText(VERSION_FILE, 'V' + parts.map(n => String(n).padStart(2, '0')).join('') + '\n');
 }
 
 function readBuild() {
@@ -98,16 +101,17 @@ function sync(opts) {
   // package.json / package-lock.json
   const pkgFile = path.join(root, 'package.json');
   const pkg = JSON.parse(readText(pkgFile, '{}'));
-  if (pkg.version !== v.text) {
-    pkg.version = v.text;
+  if (pkg.version !== v.numeric || pkg.displayVersion !== v.text) {
+    pkg.version = v.numeric;
+    pkg.displayVersion = v.text;
     writeText(pkgFile, JSON.stringify(pkg, null, 2) + '\n');
   }
   const lockFile = path.join(root, 'package-lock.json');
   const lockText = readText(lockFile, null);
   if (lockText) {
     const lock = JSON.parse(lockText);
-    lock.version = v.text;
-    if (lock.packages && lock.packages['']) lock.packages[''].version = v.text;
+    lock.version = v.numeric;
+    if (lock.packages && lock.packages['']) lock.packages[''].version = v.numeric;
     writeText(lockFile, JSON.stringify(lock, null, 2) + '\n');
   }
 
@@ -121,21 +125,31 @@ function sync(opts) {
   replaceOrFail(appJsonFile, /"versionCode"\s*:\s*\d+/, '"versionCode": ' + harmonyCode, 'versionCode');
   replaceOrFail(appJsonFile, /"versionName"\s*:\s*"[^"]*"/, '"versionName": "' + v.text + '"', 'versionName');
 
-  // 后端 FastAPI 版本号（/openapi.json 与健康检查里展示）
-  const appPyFile = path.join(root, 'backend', 'app.py');
-  replaceOrFail(appPyFile, /VERSION = "\d+\.\d+\.\d+"/, 'VERSION = "' + v.text + '"', 'VERSION');
+  // iOS 和 Windows 文件版本只能使用数字。
+  const ios = path.join(root, 'ios/App/App.xcodeproj/project.pbxproj');
+  replaceOrFail(ios, /CURRENT_PROJECT_VERSION = \d+;/g, 'CURRENT_PROJECT_VERSION = ' + build + ';', 'build');
+  replaceOrFail(ios, /MARKETING_VERSION = [\d.]+;/g, 'MARKETING_VERSION = ' + v.numeric + ';', 'marketing');
+  const launcher = path.join(root, '前端构建源/FrontendLauncher.cs');
+  replaceOrFail(launcher, /AssemblyInformationalVersion\("[^"]+"\)/, 'AssemblyInformationalVersion("' + v.text + '")', 'product');
+  replaceOrFail(launcher, /AssemblyFileVersion\("[^"]+"\)/, 'AssemblyFileVersion("' + v.numeric + '.' + build + '")', 'file');
+
+  // 独立保留升级程序校验用的后端版本。
+  replaceOrFail(path.join(root, 'backend/app.py'), /^DISPLAY_VERSION = "[^"]+"/m,
+    'DISPLAY_VERSION = "' + v.text + '"', 'displayVersion');
+  for (const file of ['www/index.html', 'www/js/ui.js', 'backend/admin_web/index.html']) {
+    replaceOrFail(path.join(root, file), /(台账查找 |台账后台管理 |三维档案定位系统 · )V\d{6}/,
+      '$1' + v.text, 'displayVersion');
+  }
 
   // README 里的版本标注
   const readmeFile = path.join(root, 'README.md');
   const readme = readText(readmeFile, null);
   if (readme) {
-    const next = readme
-      .replace(/(# 台账查找系统 v)\d+\.\d+\.\d+/, '$1' + v.text)
-      .replace(/(当前 v)\d+\.\d+\.\d+/g, '$1' + v.text);
+    const next = readme.replace(/^(# 台账查找系统 )V\d{6}/m, '$1' + v.text);
     if (next !== readme) writeText(readmeFile, next);
   }
 
-  if (!opts.quiet) console.log('[version] v' + v.text + '  构建号 ' + build +
+  if (!opts.quiet) console.log('[version] ' + v.text + '  构建号 ' + build +
     '  Android versionCode=' + androidCode + '  鸿蒙 versionCode=' + harmonyCode);
 }
 
@@ -152,6 +166,7 @@ function bump(level) {
 }
 
 function nextBuild(quiet) {
+  readVersion();
   writeBuild(readBuild() + 1);
   sync({ quiet });
   console.log(readVersion().text);
@@ -163,7 +178,7 @@ switch (cmd) {
     const v = readVersion();
     const build = readBuild();
     const c = versionCodes(v, build);
-    console.log('版本号: v' + v.text);
+    console.log('版本号: ' + v.text);
     console.log('构建号: ' + build);
     console.log('Android versionCode: ' + c.androidCode);
     console.log('鸿蒙 versionCode: ' + c.harmonyCode);

@@ -28,6 +28,9 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
+[assembly: AssemblyInformationalVersion("V261218")]
+[assembly: AssemblyFileVersion("26.12.18.20")]
+
 namespace TaizhangFrontend
 {
     internal static class Program

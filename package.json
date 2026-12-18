@@ -1,6 +1,6 @@
 {
   "name": "taizhang-sim",
-  "version": "5.0.1",
+  "version": "26.12.18",
   "description": "台账位置查找仿真系统",
   "private": true,
   "scripts": {
@@ -27,5 +27,6 @@
     "@capacitor/cli": "6.2.0",
     "http-server": "14.1.1",
     "puppeteer-core": "23.11.1"
-  }
+  },
+  "displayVersion": "V261218"
 }
