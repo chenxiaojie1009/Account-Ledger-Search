@@ -614,7 +614,8 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
         <div class="upload-zone" id="upZone">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
           <p>点击或拖拽文件 / 文件夹到此处上传</p>
-          <div class="hint">支持图片、PDF、Word、Excel、PPT、文本等格式；上传文件夹会保留目录层级 · <span id="upLimitHint">单个文件最大 100 MB</span></div>
+          <div class="hint">支持图片、PDF、Word、Excel、PPT、文本等格式；上传文件夹会保留目录层级 · <span id="upLimitHint">单个文件最大 1 GB（1024 MB）</span></div>
+          <div class="hint" id="upProgress" style="display:none;overflow-wrap:anywhere" role="status" aria-live="polite"></div>
           <div class="upload-actions">
             <button type="button" class="btn btn-ghost btn-sm" id="upPickFiles">选择文件</button>
             <button type="button" class="btn btn-primary btn-sm" id="upPickDir">上传文件夹</button>
@@ -847,7 +848,7 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
       return res.text().then(function (text) {
         var data = null;
         try { data = text ? JSON.parse(text) : {}; } catch (e) { data = {}; }
-        if (!res.ok) { var err = new Error(data.error || ('HTTP ' + res.status)); err.status = res.status; throw err; }
+        if (!res.ok) { var err = new Error(data.error || data.detail || ('HTTP ' + res.status)); err.status = res.status; throw err; }
         // 后端业务失败统一走 HTTP 200 + {"ok": false, "error": ...}：
         // 这里必须当作失败抛出，否则上传失败也会被当成成功（“没上传成功却提示成功”）
         if (data && data.ok === false) {
@@ -1156,16 +1157,27 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
     }).catch(function (e) { toast('加载文件失败：' + e.message, 'err'); });
   }
   /* ---------- 上传（支持多文件 / 整个文件夹 / 大文件流式） ---------- */
-  var maxUploadBytes = 100 * 1024 * 1024; // 登录后由 /api/files/limits 校正
+  var maxUploadBytes = 0; // 登录后由 /api/files/limits 提供，取到当前限制前不开始传输
+  var uploadReady = false;
+  var pendingUploads = [];
 
   function loadUploadLimits() {
-    api('GET', '/api/files/limits').then(function (r) {
+    uploadReady = false;
+    return api('GET', '/api/files/limits').then(function (r) {
       if (r && r.maxUploadBytes) {
         maxUploadBytes = r.maxUploadBytes;
+        uploadReady = true;
         var hint = $('#upLimitHint');
-        if (hint) hint.textContent = '单个文件最大 ' + (r.maxUploadMB || 100) + ' MB';
+        var maxMB = r.maxUploadMB || Math.round(maxUploadBytes / 1048576);
+        if (hint) hint.textContent = maxMB === 1024 ? '单个文件最大 1 GB（1024 MB）' : '单个文件最大 ' + maxMB + ' MB';
+        var queue = pendingUploads;
+        pendingUploads = [];
+        queue.forEach(function (fn) { fn(); });
       }
-    }).catch(function () {});
+    }).catch(function () {
+      $('#upProgress').style.display = '';
+      $('#upProgress').textContent = '上传设置加载失败，未发送文件。请检查连接后切换页面重试。';
+    });
   }
 
   // 大文件走原始字节流式上传：不 base64 膨胀、服务端边收边写盘
@@ -1174,18 +1186,29 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
       '&name=' + encodeURIComponent(ent.file.name) +
       '&rel=' + encodeURIComponent(ent.rel || '') +
       '&mime=' + encodeURIComponent(ent.file.type || 'application/octet-stream');
-    return fetch(q, {
-      method: 'POST',
-      headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/octet-stream' },
-      body: ent.file
-    }).then(function (res) {
-      return res.text().then(function (text) {
-        var data = null;
-        try { data = text ? JSON.parse(text) : {}; } catch (e) { data = {}; }
-        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
-        if (data && data.ok === false) throw new Error(data.error || '上传失败');
-        return data;
-      });
+    return new Promise(function (resolve, reject) {
+      var xhr = new XMLHttpRequest();
+      xhr.open('POST', q);
+      xhr.setRequestHeader('Authorization', 'Bearer ' + token);
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      xhr.upload.onprogress = function (e) {
+        if (!e.lengthComputable) return;
+        $('#upProgress').style.display = '';
+        $('#upProgress').textContent = '正在上传 ' + ent.file.name + '：已传给服务器 ' + Math.floor(e.loaded / e.total * 100) + '%（' + fmt(e.loaded) + ' / ' + fmt(e.total) + '）';
+      };
+      xhr.onerror = function () { reject(new Error('连接中断，请检查网络或服务器日志')); };
+      xhr.onabort = function () { reject(new Error('上传已中断')); };
+      xhr.ontimeout = function () { reject(new Error('上传超时')); };
+      xhr.onload = function () {
+        var data = {};
+        try { data = JSON.parse(xhr.responseText || '{}'); } catch (e) { /* 非 JSON 错误响应 */ }
+        if (xhr.status === 413) { reject(new Error('文件超过服务器上限')); return; }
+        if (xhr.status < 200 || xhr.status >= 300) { reject(new Error(data.error || data.detail || ('HTTP ' + xhr.status))); return; }
+        if (data.ok === false) { reject(new Error(data.error || '上传失败')); return; }
+        if (!data.ok || !data.file || data.file.size !== ent.file.size) { reject(new Error('服务器未确认完整保存文件')); return; }
+        resolve(data);
+      };
+      xhr.send(ent.file);
     });
   }
 
@@ -1194,31 +1217,46 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
     var total = entries.length;
     if (!total) return;
     var idx = 0, ok = 0, skipped = 0, fails = [];
+    var progress = $('#upProgress');
+    if (progress) { progress.style.display = ''; progress.textContent = '准备上传 ' + total + ' 个文件…'; }
     function refresh() {
-      if (ok) {
-        api('GET', '/api/catalog').then(function (r) {
-          catalog = r.cabinets;
-          fillSlotOptions();
-          renderStats();
-        }).catch(function () { loadFiles(); });
-      } else {
-        loadFiles();
-      }
+      loadFiles();
     }
     function finish() {
       refresh();
-      if (!fails.length) {
+      var progress = $('#upProgress');
+      if (progress) progress.textContent = '';
+      if (!fails.length && !ok && skipped) {
+        toast('没有上传文件：所选文件均为空', 'warn');
+      } else if (!fails.length) {
         toast('成功上传 ' + ok + ' 个文件' + (skipped ? '（跳过 ' + skipped + ' 个空文件）' : ''));
       } else {
         var first = fails[0];
         toast('上传完成：成功 ' + ok + ' 个，失败 ' + fails.length + ' 个 · ' + first + (fails.length > 1 ? ' 等' : ''), 'err');
-        if (window.console) console.warn('[上传失败明细]', fails);
+      }
+      var progress = $('#upProgress');
+      if (progress && (ok || fails.length)) {
+        progress.style.display = '';
+        progress.textContent = '本次上传：成功 ' + ok + ' 个，失败 ' + fails.length + ' 个' + (fails.length ? '（' + fails.join('；') + '）' : '');
       }
     }
     function next() {
       if (idx >= total) { finish(); return; }
+      // 登录初始化和切回文件页都可能刷新限制；任何无法取得限制的情况下都不发送文件。
+      if (!uploadReady) {
+        pendingUploads.push(next);
+        loadUploadLimits();
+        return;
+      }
       var ent = entries[idx];
       var n = ++idx;
+      if ($('#fCab').value !== String(b.cabinetId) || $('#fShelf').value !== String(b.shelf) || $('#fSlot').value !== String(b.slot)) {
+        fails.push(ent.file.name + '：上传期间已切换台账，未发送');
+        skipped += entries.length - idx;
+        idx = total;
+        next();
+        return;
+      }
       if (!ent.file || !ent.file.size) { skipped++; next(); return; }
       if (ent.file.size > maxUploadBytes) {
         fails.push(ent.file.name + '：文件超过 ' + Math.round(maxUploadBytes / 1048576) + ' MB 上限');
@@ -1226,6 +1264,7 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
         return;
       }
       toast('正在上传 ' + n + ' / ' + total + '：' + ent.file.name + '（' + fmt(ent.file.size) + '）');
+      if (progress) progress.textContent = '正在上传 ' + n + ' / ' + total + '：' + ent.file.name + '（' + fmt(ent.file.size) + '）';
       uploadRaw(ent, b)
         .then(function () { ok++; next(); })
         .catch(function (e) { fails.push(ent.file.name + '：' + (e.message || '上传失败')); next(); });
@@ -1234,7 +1273,9 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
   }
 
   function uploadFiles(files) {
-    uploadEntries(Array.prototype.slice.call(files).map(function (f) { return { file: f, rel: '' }; }));
+    // 清理上一批失败的明细；正常排队中的下一份文件不受影响。
+    $('#upProgress').textContent = '';
+    uploadEntries(Array.prototype.slice.call(files).map(function (f) { return { file: f, rel: f.webkitRelativePath || '' }; }));
   }
 
   // 把拖进来的条目（可能是文件夹）递归展开成 [{file, rel}]
@@ -1534,7 +1575,6 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
   $('#nuAdd').addEventListener('click', addUser);
   var auditRefresh = $('#auditRefresh');
   if (auditRefresh) auditRefresh.addEventListener('click', renderAudit);
-
   /* ---------- 备份 / 还原 ---------- */
   function downloadBackup() {
     fetch('/api/backup', { headers: { 'Authorization': 'Bearer ' + token } }).then(function (res) {

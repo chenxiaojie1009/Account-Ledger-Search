@@ -1,5 +1,7 @@
 """FastAPI 应用装配：中间件、启动初始化、路由挂载"""
 import os
+import sys
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -17,10 +19,10 @@ from backend.routers import backup as backup_router
 from backend.routers import catalog as catalog_router
 from backend.routers import files as files_router
 from backend.routers import users as users_router
+from backend import upgrade_api
 from backend.security import client_ip, hash_password, ip_allowed, request_allowed, verify_password
 
-VERSION = "5.0.1"
-
+VERSION = "5.1.0"
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
@@ -100,6 +102,25 @@ def _seed():
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     _init_db()
+    if os.environ.get('TZ_LEDGER_WRITE_GUARD') == '1':
+        from tools.upgrade_observer import install
+        install(engine)
+        if os.environ.get('TZ_LEDGER_DISABLE_WRITES') == '1':
+            def reject_write(connection, cursor, statement, parameters, context, executemany):
+                normalized = ' '.join(statement.lstrip().split(' ', 1)[:1]).upper()
+                if normalized in ('INSERT', 'UPDATE', 'DELETE') and not statement.lstrip().upper().startswith(('INSERT INTO _LEDGER_', 'UPDATE _LEDGER_')):
+                    raise RuntimeError('升级备份检查前暂停写入')
+            from sqlalchemy import event
+            event.listen(engine, 'before_cursor_execute', reject_write)
+    probe = os.environ.get("TZ_LAUNCH_MODE") == "probe" and bool(os.environ.get("TZ_LAUNCH_NONCE"))
+    _app.state.managed_update = bool(os.environ.get("TZ_UPDATE_CONTROL_PORT")) and bool(os.environ.get("TZ_LAUNCH_NONCE")) and not probe
+    _app.state.started = time.time()
+    if probe:
+        try:
+            (config.DATA_DIR / "probe-ready.json").write_text(
+                __import__("json").dumps({"pid": os.getpid(), "nonce": os.environ.get("TZ_LAUNCH_NONCE")}), encoding="utf-8")
+        except OSError:
+            pass
     yield
 
 
@@ -117,6 +138,8 @@ def create_app() -> FastAPI:
             return JSONResponse({"ok": False, "error": "请求过于频繁，请稍后再试"},
                                 status_code=429, headers=dict(SECURITY_HEADERS))
         response = await call_next(request)
+        if request.url.path in ("/", "/www/", "/www/index.html") and response.status_code == 200:
+            response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(self), geolocation=()")
         for k, v in SECURITY_HEADERS.items():
             response.headers.setdefault(k, v)
         if request.url.path.startswith("/admin"):
@@ -146,6 +169,7 @@ def create_app() -> FastAPI:
     app.include_router(catalog_router.router)
     app.include_router(files_router.router)
     app.include_router(backup_router.router)
+    app.include_router(upgrade_api.router)
     app.include_router(users_router.router)
     app.include_router(audit_router.router)
 
@@ -161,5 +185,14 @@ def create_app() -> FastAPI:
             _dir = WWW_DIR / _sub
             if _dir.is_dir():
                 app.mount("/" + _sub, StaticFiles(directory=str(_dir)), name="www-" + _sub)
+
+    @app.get("/api/health")
+    def health(request: Request):
+        probe = os.environ.get("TZ_LAUNCH_MODE") == "probe"
+        token = os.environ.get("TZ_LAUNCH_NONCE", "")
+        # Random identity differentiates this actual API from a different program on the same port.
+        return {"ok": True, "service": "taizhang-backend", "version": VERSION, "pid": os.getpid(),
+                "started": getattr(request.app.state, "started", 0), "probe": probe,
+                "managed": bool(request.app.state.managed_update), "identity": token if probe or request.app.state.managed_update else ""}
 
     return app

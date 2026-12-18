@@ -349,6 +349,7 @@ def build_backup(db: Session) -> bytes:
                 "storedName": stored_name,
                 "mime": f.mime,
                 "size": f.size,
+                "relativePath": f.relative_path or "",
             })
         for u in db.query(User).order_by(User.id).all():
             manifest["users"].append({
@@ -471,6 +472,7 @@ def restore_from_backup(db: Session, zf: zipfile.ZipFile, manifest: dict) -> Non
             box_shelf=f_shelf,
             box_slot=f_slot,
             original_name=clean_filename(fm.get("originalName", "file")),
+            relative_path=(str(fm.get("relativePath") or "")[:512]),
             stored_name=stored,
             mime=fm.get("mime") or "application/octet-stream",
             size=len(content),

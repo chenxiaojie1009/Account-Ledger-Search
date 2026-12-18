@@ -3,7 +3,7 @@ const fs = require('fs');
 const EDGE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const BASE_APP = process.env.TZ_QA_WEB || 'http://127.0.0.1:10500';
 const BASE_ADMIN = (process.env.TZ_QA_API || 'http://127.0.0.1:10600') + '/admin';
-const OUT = 'qa';
+const OUT = process.env.TZ_QA_OUT || 'qa';
 const VW = 1280, VH = 800;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -53,7 +53,9 @@ async function adminLogin(page) {
     document.getElementById('p').value = '123456';
   });
   await page.click('#loginBtn');
-  await sleep(1800);
+  await page.waitForFunction(() =>
+    document.querySelector('#pwdModal.show') || document.querySelector('#loginErr').textContent ||
+    document.querySelector('.box-name'), {timeout:15000});
   const forced = await page.evaluate(() => {
     const m = document.getElementById('pwdModal');
     return !!m && m.classList.contains('show');
@@ -65,26 +67,19 @@ async function adminLogin(page) {
       document.getElementById('confirmPwd').value = pw;
     }, QA_PWD);
     await page.click('#pwdSubmit');
-    await sleep(1800);
-    return;
-  }
-  const bad = await page.evaluate(() => {
-    const e = document.getElementById('loginErr');
-    return !!e && /用户名或密码错误/.test(e.textContent);
-  });
-  if (bad) {
+  } else if (await page.$eval('#loginErr', el => /用户名或密码错误/.test(el.textContent))) {
     await page.evaluate((pw) => { document.getElementById('p').value = pw; }, QA_PWD);
     await page.click('#loginBtn');
-    await sleep(1800);
   }
+  await page.waitForSelector('.box-name', {visible:true,timeout:15000});
 }
 
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
   const browser = await puppeteer.launch({
-    executablePath: EDGE,
+    executablePath: process.env.TZ_BROWSER || EDGE,
     headless: true,
-    args: ['--no-sandbox', '--hide-scrollbars', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--mute-audio', '--force-device-scale-factor=1.5']
+    args: ['--hide-scrollbars', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--mute-audio', '--force-device-scale-factor=1.5']
   });
   const page = await browser.newPage();
   await page.setViewport({ width: VW, height: VH, deviceScaleFactor: 1.5 });
@@ -125,7 +120,8 @@ async function adminLogin(page) {
     const d = __app.Scene3D.debug();
     const w = d.boxWorld('2-1-5');
     const p = d.projectWorld(w[0], w[1], w[2]);
-    return { x: (p.x * 0.5 + 0.5) * 1280, y: (-p.y * 0.5 + 0.5) * 800 };
+    const r = document.querySelector('#scene canvas').getBoundingClientRect();
+    return { x: r.x + (p.x * 0.5 + 0.5) * r.width, y: r.y + (-p.y * 0.5 + 0.5) * r.height };
   });
   await page.mouse.move(hoverPos.x, hoverPos.y);
   await sleep(600);
@@ -170,7 +166,8 @@ async function adminLogin(page) {
     const d = __app.Scene3D.debug();
     const w = d.boxWorld('2-1-5');
     const p = d.projectWorld(w[0], w[1], w[2]);
-    return { x: (p.x * 0.5 + 0.5) * 1280, y: (-p.y * 0.5 + 0.5) * 800 };
+    const r = document.querySelector('#scene canvas').getBoundingClientRect();
+    return { x: r.x + (p.x * 0.5 + 0.5) * r.width, y: r.y + (-p.y * 0.5 + 0.5) * r.height };
   });
   await page.mouse.click(boxPos2.x, boxPos2.y);
   await sleep(2000);

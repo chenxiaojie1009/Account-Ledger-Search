@@ -1,4 +1,20 @@
 # ---- 交付/构建产物（不入库，EXE 走 Release 附件）----
+/版本归档/
+/release/
+/wd-probe/
+/前端构建源/build_tmp/
+/harmony/entry/src/main/resources/rawfile/www/
+*.key
+*.p12
+*.pfx
+*.pem
+*.p7b
+*.hap
+*.pid
+*.db-wal
+*.db-shm
+*.zip
+*.cer
 *.exe
 *.pdb
 *.bak
@@ -11,6 +27,9 @@ deploy/*
 !deploy/*.vbs
 !deploy/*.ps1
 !deploy/*.txt
+!deploy/*.py
+!deploy/*.md
+!deploy/update-control/
 deploy/data/
 deploy/监控日志.txt
 deploy/监控进程.pid

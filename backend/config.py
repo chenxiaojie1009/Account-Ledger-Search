@@ -11,6 +11,15 @@ from pathlib import Path
 
 def _data_dir() -> Path:
     # 打包为 EXE 时数据放在 EXE 同级的 data 目录；开发时放在项目根 data 目录
+    if not getattr(sys, 'frozen', False):
+        isolated = os.environ.get('TZ_ALLOW_DATA_OVERRIDE') == '1' and os.environ.get('TZ_DATA_DIR')
+        if isolated:
+            return Path(isolated).resolve()
+        return Path(__file__).resolve().parent.parent / 'data'
+    # 受管试启动固定使用启动器指定的数据源。不要求被检验的新版重新实现或修改数据卷配置。
+    source = os.environ.get('TZ_LAUNCH_DATA_DIR', '')
+    if os.environ.get('TZ_LAUNCH_MODE') in ('managed', 'probe') and source and Path(source).is_dir():
+        return Path(source).resolve()
     if getattr(sys, 'frozen', False):
         return Path(sys.executable).parent / 'data'
     return Path(__file__).resolve().parent.parent / 'data'
@@ -68,8 +77,10 @@ LOGIN_LOCK_SECONDS = int(os.environ.get('TZ_LOGIN_LOCK_SECONDS', '900'))
 REQ_RATE_LIMIT = int(os.environ.get('TZ_REQ_RATE_LIMIT', '600'))
 
 # ---- 上传 / 备份 ----
-# 单文件上限（流式上传，落到磁盘前不会整包进内存）
-MAX_UPLOAD_BYTES = int(os.environ.get('TZ_MAX_UPLOAD_MB', '100')) * 1024 * 1024
+# 单文件上限（1024 MiB）：流式上传落盘，传完后由浏览器核对大小和校验值。
+# 旧的 base64 接口另有独立上限，不随这里一起放开。
+MAX_UPLOAD_BYTES = int(os.environ.get('TZ_MAX_UPLOAD_MB', '1024')) * 1024 * 1024
+MAX_UPDATE_BYTES = int(os.environ.get('TZ_MAX_UPDATE_MB', '256')) * 1024 * 1024
 # 兼容旧的 base64(JSON) 上传接口：base64 会让体积膨胀 4/3 且整包进内存，这里再收紧一层
 MAX_UPLOAD_JSON_BYTES = min(MAX_UPLOAD_BYTES, int(os.environ.get('TZ_MAX_UPLOAD_JSON_MB', '32')) * 1024 * 1024)
 MAX_BACKUP_BYTES = int(os.environ.get('TZ_MAX_BACKUP_MB', '200')) * 1024 * 1024
@@ -82,7 +93,7 @@ MAX_RESTORE_FILES = int(os.environ.get('TZ_MAX_RESTORE_FILES', '2000'))
 VIEWER_CAN_DOWNLOAD = os.environ.get('TZ_VIEWER_CAN_DOWNLOAD', '0') == '1'
 # 可选的客户端 IP 白名单（逗号分隔，支持单个 IP 与 CIDR，如 192.168.1.0/24）。
 # 留空 = 不限制（仅依赖账号体系）；设置后仅白名单内可访问，直接阻止内网其他人扫描/抓取
-ALLOWED_IPS = [s.strip() for s in os.environ.get('TZ_ALLOWED_IPS', '').split(',') if s.strip()]
+ALLOWED_IPS = ['127.0.0.1'] if getattr(sys, 'frozen', False) and os.environ.get('TZ_LAUNCH_MODE') == 'probe' else [s.strip() for s in os.environ.get('TZ_ALLOWED_IPS', '').split(',') if s.strip()]
 # 可选 CORS 来源白名单（逗号分隔）。默认只允许同源与 localhost 的 WebView/预览页
 ALLOWED_ORIGINS = [s.strip() for s in os.environ.get('TZ_ALLOWED_ORIGINS', '').split(',') if s.strip()]
 

@@ -13,7 +13,7 @@ ACTIONS = ("login", "login_fail", "logout", "change_password",
            "user_create", "user_update", "user_delete",
            "catalog_update", "catalog_reset", "import", "config_update",
            "file_upload", "file_delete", "file_view", "file_download",
-           "backup_download", "backup_restore")
+           "backup_download", "backup_restore", "backend_update")
 
 
 def audit(db: Session, user, action: str, detail: str = "", ip: str = ""):

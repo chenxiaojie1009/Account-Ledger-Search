@@ -95,7 +95,9 @@
 
   // 轮询后端目录，检测到配置（颜色/名称/数量/标签样式等）变化返回 true，供前端自动刷新场景
   async function pollCatalog() {
+    var session = token;
     var r = await request('GET', '/api/catalog');
+    if (!session || session !== token) return false;
     var cfg = r.labelConfig || null;
     var json = catalogSnapshot(r.cabinets, cfg);
     var changed = json !== _catalogJson;
@@ -189,11 +191,9 @@
     var results = [];
     if (!q) return results;
     data.cabinets.forEach(function (c, ci) {
-      var codes = (c.codes && c.codes[0]) ? c.codes : null;
       c.shelves.forEach(function (s, si) {
-        var shelfCodes = (codes && codes[si]) || [];
         s.forEach(function (name, bi) {
-          var code = (shelfCodes[bi] || '');
+          var code = codeOf(ci, si, bi);
           if (name.toLowerCase().indexOf(q) !== -1 || String(code).toLowerCase().indexOf(q) !== -1) {
             results.push({ ci: ci, si: si, bi: bi, name: name, code: code });
           }

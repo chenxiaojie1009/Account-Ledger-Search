@@ -129,7 +129,10 @@
   function binderTexture(ci, si) {
     var key = ci + '-' + si;
     // 盒体（侧面/顶面）用深色档，正面标签顶部的深色块与之呼应
-    if (!binderTexCache[key]) binderTexCache[key] = makeBinderTexture(shadeHex(boxColor(ci, si), -0.29));
+    if (!binderTexCache[key]) {
+      binderTexCache[key] = makeBinderTexture(shadeHex(boxColor(ci, si), -0.29));
+      binderTexCache[key].__shared = true;
+    }
     return binderTexCache[key];
   }
 
@@ -145,6 +148,8 @@
   var rowHalf = 2.0;          // 整排柜子半宽
   function computeLayout() {
     cabPositions = [];
+    rowHalf = 2;
+    if (!Store.data.cabinets.length) return;
     var x = 0;
     Store.data.cabinets.forEach(function (c) {
       var w = cabDoorWidth(c);
@@ -168,7 +173,7 @@
         if (x1 > right) right = x1;
       });
     });
-    var center = (left + right) / 2;
+    var center = isFinite(left) ? (left + right) / 2 : 0;
     for (var j = 0; j < cabPositions.length; j++) cabPositions[j] -= center;
     rowHalf -= center;
   }
@@ -184,6 +189,8 @@
   var adminMode = false;
   var clock = new THREE.Clock();
   var tweens = [];
+  var dirty = true, framing = 'overview';
+  function invalidate() { dirty = true; }
   var markerGroup = null, markerFrames = [];
 
   var onHoverCb = null, onClickCb = null, onFrameCb = null;
@@ -834,8 +841,6 @@
   }
 
   function animateLayout(animate) {
-    Object.keys(boxes).forEach(function (key) { rebuildBoxMesh(key); });
-
     if (animate) {
       Object.keys(boxes).forEach(function (key, i) {
         var rec = boxes[key];
@@ -916,6 +921,7 @@
   }
 
   function refreshBoxLabel(key) {
+    invalidate();
     var rec = boxes[key];
     if (!rec) return;
     rec.name = Store.data.cabinets[rec.ci].shelves[rec.si][rec.bi];
@@ -939,6 +945,7 @@
 
   /* ---------------- 标记框 ---------------- */
   function clearMarker() {
+    invalidate();
     if (markerGroup) {
       // 修复：markerGroup 在 showMarker() 里是挂在档案盒 group 下的
       // （rec.group.add(markerGroup)），旧代码只执行 scene.remove(markerGroup)，
@@ -1019,6 +1026,7 @@
   }
 
   function clearDim() {
+    invalidate();
     dimKey = null;
     Object.keys(boxes).forEach(function (k) {
       var rec = boxes[k];
@@ -1033,6 +1041,7 @@
   var focusKey = null;
 
   function setFocusBox(key) {
+    if (focusKey === key) return;
     clearFocusBox();
     focusKey = key;
     var rec = boxes[key];
@@ -1100,7 +1109,7 @@
   // 平移边界：避免把整排柜子移出视野（按整排半宽限制，垂直方向也限位）
   function clampPan() {
     var t = controls.target;
-    var lim = Math.max(rowHalf * 0.95, 1.6);
+    var lim = Math.max(rowHalf, 1.6);
     t.x = Math.max(-lim, Math.min(lim, t.x));
     t.y = Math.max(0.35, Math.min(2.3, t.y));
   }
@@ -1112,33 +1121,87 @@
     var az = 0, el = 0.015;
     var ca = Math.cos(az), ce = Math.cos(el);
     var c = ca * ce, s = Math.sin(az) * ce;
-    var margin = 0.4;
+    var margin = 0.5;
     var ty = overviewTarget().y;
     var dH = (cabinetHalf() + margin) / Math.max(c * hHalf - s, 0.05);
     var dVT = (CAB_TOP - ty + 0.15) / Math.max(ce * vHalf - Math.sin(el), 0.05);
     var dVB = (ty + 0.1) / (ce * vHalf + Math.sin(el));
-    var dist = Math.max(dH, dVT, dVB);
+    var dist = Math.max(dH, dVT, dVB, container.clientHeight < 420 ? 8.6 : 7.5);
     return Math.min(Math.max(dist, 4.2), 60);
   }
 
   function overviewTarget() {
-    return new THREE.Vector3(0, adminMode ? 1.7 : 1.10, 0);
+    return new THREE.Vector3(0, adminMode ? 1.7 : 1.3, 0);
   }
 
   function flyToOverview(dur, done) {
+    framing = 'overview';
     var dist = fitParams();
+    controls.maxDistance = Math.max(20, dist * 1.1);
+    // 窄屏和多柜目录中，后退取景时不要让雾遮住远处的档案柜。
+    scene.fog.near = Math.max(12, dist);
+    scene.fog.far = scene.fog.near + 16;
     var target = overviewTarget();
-    var startPos = camera.position.clone();
-    var startTarget = controls.target.clone();
-    var az = 0, el = 0.015;
+    var az = 0, el = 0.15;
     var dir = new THREE.Vector3(
       Math.sin(az) * Math.cos(el),
       Math.sin(el),
       Math.cos(az) * Math.cos(el)
     );
-    var endPos = target.clone().add(dir.multiplyScalar(dist));
+    var end = target.clone().add(dir.multiplyScalar(dist));
+    if (dur === 0) {
+      cancelTweens('cam');
+      controls.target.copy(target);
+      camera.position.copy(end);
+      controls.update();
+      if (done) done();
+    } else moveCamera(target, end, dur || 0.7, done);
+  }
+
+  // 即便在移动或聚焦动画中点还原，也应回到当前目录的原始排列。
+  function resetView() {
+    onPointerLeave();
+    tweens = [];
+    focusKey = null;
+    clearMarker();
+    clearDim();
+    Object.keys(boxes).forEach(function (key) {
+      var rec = boxes[key];
+      rec.group.position.copy(rec.basePos);
+      rec.mat.emissiveIntensity = 1;
+    });
+    // 清掉双指缩放或拖动留下的惯性，避免回正后继续偏移。
+    var damping = controls.enableDamping;
+    controls.enableDamping = false;
+    controls.update();
+    controls.enableDamping = damping;
+    flyToOverview(0.5);
+  }
+
+  function flyToCabinet(index, dur) {
+    var cab = Store.data.cabinets[index];
+    if (!cab) return;
+    framing = index;
+    var target = new THREE.Vector3(cabPositions[index], 1.3, 0);
+    var dist = Math.max(container.clientHeight < 420 ? 8.7 : 7.65, (cabDoorWidth(cab) + 0.4) / (0.46 * camera.aspect));
+    var pos = target.clone().add(new THREE.Vector3(0, dist * 0.15, dist));
+    moveCamera(target, pos, dur || 0.5);
+  }
+
+  function zoomBy(factor) {
+    if (tweens.some(function (t) { return t.type === 'cam'; })) return;
+    framing = null;
+    var target = controls.target.clone();
+    var offset = camera.position.clone().sub(target);
+    var distance = Math.min(controls.maxDistance, Math.max(controls.minDistance, offset.length() * factor));
+    moveCamera(target, target.clone().add(offset.normalize().multiplyScalar(distance)), 0.18);
+  }
+
+  function moveCamera(target, endPos, dur, done) {
+    var startPos = camera.position.clone();
+    var startTarget = controls.target.clone();
     cancelTweens('cam');
-    addTween(dur || 0.9, easeInOutCubic, function (k) {
+    addTween(dur, easeInOutCubic, function (k) {
       camera.position.lerpVectors(startPos, endPos, k);
       controls.target.lerpVectors(startTarget, target, k);
       controls.update();
@@ -1146,10 +1209,10 @@
   }
 
   function flyToBox(key, dur, done) {
+    framing = null;
     var rec = boxes[key];
     if (!rec) { if (done) done(); return; }
-    var boxPos = new THREE.Vector3();
-    rec.group.getWorldPosition(boxPos);
+    var boxPos = rec.basePos;
 
     var startPos = camera.position.clone();
     var startTarget = controls.target.clone();
@@ -1166,14 +1229,7 @@
     ));
     endPos.y += 0.18;
     if (endPos.y < 0.4) endPos.y = 0.4;
-    var endTarget = boxPos.clone();
-
-    cancelTweens('cam');
-    addTween(dur || 1.15, easeInOutCubic, function (k) {
-      camera.position.lerpVectors(startPos, endPos, k);
-      controls.target.lerpVectors(startTarget, endTarget, k);
-      controls.update();
-    }, done || null, 'cam');
+    moveCamera(boxPos, endPos, dur || 0.55, done);
   }
 
   /* ---------------- 拾取 ---------------- */
@@ -1191,12 +1247,16 @@
     if (!rec) return null;
     var v = new THREE.Vector3(0, rec.dims.h * 0.7, 0);
     v.add(rec.group.position);
+    return projectPoint(v);
+  }
+
+  function projectPoint(v, rect) {
     v.project(camera);
-    var rect = renderer.domElement.getBoundingClientRect();
+    rect = rect || renderer.domElement.getBoundingClientRect();
     return {
       x: rect.left + (v.x * 0.5 + 0.5) * rect.width,
       y: rect.top + (-v.y * 0.5 + 0.5) * rect.height,
-      visible: v.z < 1
+      visible: v.z < 1 && Math.abs(v.x) < 1 && Math.abs(v.y) < 1
     };
   }
 
@@ -1204,8 +1264,8 @@
   function animate() {
     requestAnimationFrame(animate);
     var t = clock.getElapsedTime();
-    clock.getDelta();
     if (tweens.length) {
+      invalidate();
       var remaining = [];
       for (var i = 0; i < tweens.length; i++) {
         var tw = tweens[i];
@@ -1221,12 +1281,16 @@
     controls.update();
     updateGestures();
     clampPan();
-    renderer.render(scene, camera);
-    if (onFrameCb) onFrameCb();
+    // 静止画面复用上一帧。相机、动画、外部贴图和尺寸变化分别触发重绘。
+    if (dirty || markerGroup) {
+      renderer.render(scene, camera);
+      if (dirty && onFrameCb) onFrameCb();
+      dirty = false;
+    }
   }
 
   /* ---------------- 交互 ---------------- */
-  var downPos = null, downKey = null, touchDismissTimer = null;
+  var downPos = null;
   var HOVER_SCALE = 1.22;
 
   function setHovered(key) {
@@ -1266,11 +1330,13 @@
   function onPointerMove(e) {
     if (downPos) {
       var ddx = e.clientX - downPos.x, ddy = e.clientY - downPos.y;
-      if (ddx * ddx + ddy * ddy > 64) {
-        if (hoverKey) clearHovered();
-        return;
+      if (ddx * ddx + ddy * ddy > downPos.limit) {
+        downPos = null;
+        onPointerLeave();
       }
+      return;
     }
+    if (e.pointerType === 'touch' || e.buttons) return;
     var key = pick(e);
     if (key === hoverKey) return;
     setHovered(key);
@@ -1278,28 +1344,24 @@
   }
 
   function onPointerLeave() {
+    downPos = null;
     clearHovered();
     if (onHoverCb) onHoverCb(null);
   }
 
   function onPointerDown(e) {
-    downPos = { x: e.clientX, y: e.clientY };
-    downKey = pick(e);
-    if (downKey) setHovered(downKey);
+    // 第二根手指参与手势后，本轮抬手不再触发点选。
+    if (!e.isPrimary || e.button !== 0) { onPointerLeave(); return; }
+    downPos = { x: e.clientX, y: e.clientY, id: e.pointerId, limit: e.pointerType === 'touch' ? 100 : 36, key: pick(e) };
   }
 
   function onPointerUp(e) {
-    if (!downPos) return;
+    if (!downPos || e.pointerId !== downPos.id) return;
     var dx = e.clientX - downPos.x, dy = e.clientY - downPos.y;
+    var key = downPos.key, limit = downPos.limit;
     downPos = null;
-    var key = downKey;
-    downKey = null;
-    if (dx * dx + dy * dy > 36) return;
+    if (dx * dx + dy * dy > limit) return;
     if (key && onClickCb) onClickCb(key);
-    if (e.pointerType === 'touch' && key) {
-      if (touchDismissTimer) clearTimeout(touchDismissTimer);
-      touchDismissTimer = setTimeout(function () { clearHovered(); }, 1600);
-    }
   }
 
   /* ---------------- 对外接口 ---------------- */
@@ -1340,6 +1402,7 @@
       el.appendChild(renderer.domElement);
 
       controls = new THREE.OrbitControls(camera, renderer.domElement);
+      controls.addEventListener('change', invalidate);
       controls.target.set(0, 1.12, 0);
       controls.enableDamping = true;
       controls.dampingFactor = 0.08;
@@ -1365,17 +1428,18 @@
       renderer.domElement.addEventListener('pointerleave', onPointerLeave);
       renderer.domElement.addEventListener('pointerdown', onPointerDown);
       renderer.domElement.addEventListener('pointerup', onPointerUp);
+      renderer.domElement.addEventListener('pointercancel', onPointerLeave);
 
       window.addEventListener('resize', this.resize);
-      animate();
-      this.resize();
-      flyToOverview(1.4);
 
       // 若已有目录信息，则直接构建（例如已登录后重新打开）
       if (Store.data.cabinets && Store.data.cabinets.length) {
         buildCabinets();
         ensureBoxes();
       }
+      // 第一帧就按实际柜宽取景，避免短暂显示空场景或过近的画面。
+      flyToOverview(0);
+      animate();
     },
 
     resize: function () {
@@ -1385,6 +1449,9 @@
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      invalidate();
+      if (framing === 'overview') flyToOverview(0.25);
+      else if (typeof framing === 'number') flyToCabinet(framing, 0.25);
     },
 
     refit: function () { flyToOverview(0.7); },
@@ -1400,24 +1467,19 @@
 
     rebuildShelf: rebuildShelf,
     rebuildAll: function (animate) {
+      onPointerLeave();
+      tweens = [];
       buildCabinets();
       // 后台可能改了每层颜色/标签样式：先让盒体贴图缓存失效，再更新已有盒体的贴图与配色
+      var oldBinders = binderTexCache;
       binderTexCache = {};
       var oldLabelTex = labelTexCache;
       labelTexCache = {};
-      Object.keys(boxes).forEach(function (key) {
-        var rec = boxes[key];
-        rec.color = boxColor(rec.ci, rec.si);
-        var tex = binderTexture(rec.ci, rec.si);
-        if (rec.mat && rec.mat.map !== tex) {
-          rec.mat.map = tex;
-          rec.mat.needsUpdate = true;
-        }
-      });
       // 移除数据中已不存在的盒子
       Object.keys(boxes).forEach(function (key) {
         var rec = boxes[key];
-        var count = Store.data.cabinets[rec.ci].shelves[rec.si].length;
+        var cab = Store.data.cabinets[rec.ci];
+        var count = cab && cab.shelves[rec.si] ? cab.shelves[rec.si].length : 0;
         if (rec.bi >= count) {
           var g = rec.group;
           scene.remove(g);
@@ -1432,10 +1494,16 @@
           if (idx >= 0) boxMeshes.splice(idx, 1);
           if (markerKey === key) clearMarker();
           delete boxes[key];
+        } else {
+          rec.mat.map = binderTexture(rec.ci, rec.si);
+          rec.mat.needsUpdate = true;
+          rebuildBoxMesh(key);
         }
       });
+      // 新增的盒子在 ensureBoxes 中一次成型，无需立刻销毁再重建。
       ensureBoxes();
       animateLayout(!!animate);
+      Object.keys(oldBinders).forEach(function (k) { oldBinders[k].dispose(); });
       // 重建完成后释放上一轮标签贴图（新的共享缓存已经接管引用）
       Object.keys(oldLabelTex).forEach(function (k) {
         try { oldLabelTex[k].dispose(); } catch (e) { }
@@ -1446,6 +1514,9 @@
 
     flyToBox: flyToBox,
     flyToOverview: flyToOverview,
+    resetView: resetView,
+    flyToCabinet: flyToCabinet,
+    zoomBy: zoomBy,
     showMarker: showMarker,
     clearMarker: clearMarker,
     setDimTarget: setDimTarget,
@@ -1453,6 +1524,10 @@
     setFocusBox: setFocusBox,
     clearFocusBox: clearFocusBox,
     project: project,
+    projectCabinet: function (i, bottom, rect) {
+      if (cabPositions[i] == null) return null;
+      return projectPoint(new THREE.Vector3(cabPositions[i], bottom ? 0 : CAB_TOP, FRONT_Z), rect);
+    },
     boxInfo: function (key) {
       var rec = boxes[key];
       return rec ? { ci: rec.ci, si: rec.si, bi: rec.bi, name: rec.name, code: rec.code, archiveDate: rec.archiveDate } : null;

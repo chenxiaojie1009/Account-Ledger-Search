@@ -176,7 +176,7 @@ async def upload_file_raw(request: Request,
                           ctx=Depends(get_active_context), db: Session = Depends(get_db)):
     """大文件上传：请求体就是文件原始字节（流式，不整包进内存）。
 
-    相比 base64(JSON) 接口：不膨胀 4/3、内存恒定，所以单文件上限可放宽到 100MB 量级。
+    相比 base64(JSON) 接口：不膨胀 4/3、不整包进内存；默认上限 1024 MiB。
     浏览器后台页默认走这里；旧接口保留给其它客户端。
     """
     err = validate_position(db, cabinetId, shelf, slot)
@@ -200,17 +200,9 @@ async def upload_file_raw(request: Request,
                 continue
             total += len(chunk)
             if total > limit:
-                # 超限后继续把剩余请求体读完丢弃：否则服务端提前返回会让客户端
-                # 收到“连接重置”，而不是这条明确的错误信息（浏览器里表现为网络失败）。
-                if fh is not None:
-                    fh.close()
-                    fh = None
-                    try:
-                        part.unlink(missing_ok=True)
-                    except Exception:
-                        pass
+                # 先停止落盘，避免无效的大文件占满磁盘。
                 over = True
-                continue
+                break
             if fh is not None:
                 fh.write(chunk)
     except Exception:
@@ -228,8 +220,10 @@ async def upload_file_raw(request: Request,
             except Exception:
                 pass
     if over:
-        return {"ok": False, "error": "文件过大（单文件上限 %d MB，可在后端用 TZ_MAX_UPLOAD_MB 调整）"
-                                      % (limit // 1048576)}
+        part.unlink(missing_ok=True)
+        # 超限即停写并清理 .part；不先读完后续数据再报错。
+        # 关闭该连接后，服务器也不会继续接收放弃的请求体。
+        return Response(status_code=413)
     if total == 0:
         part.unlink(missing_ok=True)
         return {"ok": False, "error": "文件为空（可能没有选中文件或读取失败）"}

@@ -1,8 +1,6 @@
 @echo off
 chcp 65001 >nul
-cd /d "%~dp0"
-title 台账后端监控（关闭此窗口即停止监控）
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0监控后端.ps1"
-echo.
-echo 监控已退出。
-pause >nul
+echo 自动看门狗已停用，不再在后台检查或重启后端。
+echo 已运行监控请手动关闭对应进程；请使用人工升级而不是监控重启进行更新。
+pause
+exit /b 0

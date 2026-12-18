@@ -8,15 +8,18 @@
   var results = [];
   var resultIndex = 0;
   var activeKey = null;
-  var focusKey = null, focusTimer = null;
+  var focusKey = null;
+  var cabinet = -1;
   var detailKey = null;
   var recognition = null;
+  var keyboardQuery = false;
+  var sceneReady = false;
   var suggestTimer = null, suggestItems = [], suggestIdx = -1;
 
   /* ---------------- 图标 ---------------- */
   var ICON_LOCK = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2.5"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>';
   var ICON_FILE = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><path d="M14 2v6h6"></path></svg>';
-  var ICON_LOGO = '<svg viewBox="0 0 24 24" fill="none"><rect x="3" y="8" width="5" height="12" rx="1.5" fill="currentColor" opacity=".95"/><rect x="9.5" y="8" width="5" height="12" rx="1.5" fill="currentColor" opacity=".7"/><rect x="16" y="8" width="5" height="12" rx="1.5" fill="currentColor" opacity=".95"/><circle cx="18.5" cy="5" r="3" stroke="currentColor" stroke-width="1.8"/><path d="M17 5l1 1 2-2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  function icon(id) { return '<svg class="ic" aria-hidden="true"><use href="#i-' + id + '"/></svg>'; }
   var ICON_PIN = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>';
   var ICON_EYE = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>';
   var ICON_DOWNLOAD = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>';
@@ -43,17 +46,35 @@
   function toast(msg, type) {
     var el = document.createElement('div');
     el.className = 'toast' + (type ? ' ' + type : '');
-    el.innerHTML = '<span class="dot"></span><span>' + msg + '</span>';
+    el.textContent = msg;
     els.toastWrap.appendChild(el);
     setTimeout(function () { el.remove(); }, 2900);
   }
   // 弹窗统一带一层真遮罩（.overlay 本来就写好了，但一直没人用它）：
   // ① 挡住后面的三维场景，避免弹窗打开时还能误拖场景、Tab 焦点穿到背后；
   // ② 点击遮罩可按弹窗类型关闭。
+  var previousFocus;
   function openModal(html) {
+    cancelVoice();
+    hideSuggest();
+    if (!els.overlayRoot.firstChild) previousFocus = document.activeElement;
+    els.workspace.inert = true;
     els.overlayRoot.innerHTML = html ? '<div class="overlay" id="modalBackdrop"></div>' + html : '';
+    var dialog = $('.modal-card');
+    if (!dialog) return;
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    var title = dialog.querySelector('.modal-title, h2');
+    if (title) dialog.setAttribute('aria-label', title.textContent);
+    dialog.tabIndex = -1;
+    dialog.focus({ preventScroll: true });
   }
-  function closeModal() { els.overlayRoot.innerHTML = ''; }
+  function closeModal() {
+    els.overlayRoot.innerHTML = '';
+    els.workspace.inert = false;
+    if (previousFocus && previousFocus.isConnected && previousFocus !== els.searchInput) previousFocus.focus({ preventScroll: true });
+    previousFocus = null;
+  }
 
   // 关闭最上层“可以关”的弹窗；登录 / 强制改密不响应遮罩与 Esc，避免把用户关在门外无路可走
   function closeTopModal() {
@@ -61,7 +82,7 @@
     var viewerClose = $('#viewerClose');
     if ($('#viewerModal') && viewerClose) { viewerClose.click(); return true; }
     if ($('#detailModal')) { closeDetail(); return true; }
-    if ($('#userMenuModal')) { closeModal(); return true; }
+    if ($('#userMenuModal') || $('#directoryModal') || ($('#pwdCancel') && !$('#pwdOk').disabled)) { closeModal(); return true; }
     return false;
   }
   function escapeHtml(s) {
@@ -110,101 +131,101 @@
 
   /* ---------------- 登录 ---------------- */
   function showLogin() {
-    if (els.searchBar) els.searchBar.classList.add('hidden');
-    hideSuggest();
-    function loadVal(key) {
-      try { return localStorage.getItem(key) || ''; } catch (e) { return ''; }
-    }
-    var savedUser = loadVal('taizhang_username') || 'admin';
-    var savedApi = loadVal('taizhang_api_base');
+    els.workspace.classList.add('signed-out');
+    var savedUser = 'admin';
+    try { savedUser = localStorage.getItem('taizhang_username') || savedUser; } catch (e) {}
+    var savedApi = Store.apiBase();
+    if (!savedApi && /^https?:$/.test(location.protocol) && location.port === '10600') savedApi = location.origin;
     openModal(
       '<div class="modal" id="loginModal">' +
-      '<div class="modal-card login-card">' +
-      '<div class="login-brand">' +
-      '<div class="login-logo">' + ICON_LOGO + '</div>' +
-      '<h2>台账查找</h2>' +
-      '<p>三维档案定位系统</p>' +
-      '</div>' +
-      '<label class="field-label">用户名</label>' +
-      '<input class="text-input" id="userInput" type="text" autocomplete="off" value="' + escapeHtml(savedUser) + '">' +
-      '<label class="field-label">密码</label>' +
-      '<input class="text-input pw-input" id="pwInput" type="password" inputmode="text" autocomplete="off" placeholder="输入密码" value="">' +
-      '<label class="field-label">后端地址（电脑的局域网 IP）</label>' +
-      '<input class="text-input" id="apiInput" type="text" autocomplete="off" placeholder="如 http://192.168.1.10:10600" value="' + escapeHtml(savedApi) + '">' +
-      '<div class="error-hint" id="loginError"></div>' +
-      '<div class="modal-actions" style="flex-direction:column;margin-top:20px">' +
-      '<button class="btn btn-primary" id="loginOk" type="button" style="width:100%">登 录</button>' +
-      '<button class="btn btn-ghost" id="loginCancel" type="button" style="width:100%">取消</button>' +
-      '</div></div></div>'
+        '<div class="landscape" aria-hidden="true"></div>' +
+        '<div class="login-brand"><img src="img/logo.png" alt="福建中闽海上风电有限公司">' +
+        '<div class="login-heading"><h1>台账查找</h1><p>三维档案定位系统</p></div></div>' +
+        '<form class="modal-card login-card" id="loginForm">' +
+        '<h2>用户登录</h2>' +
+        '<label class="field-label" for="userInput">用户名</label>' +
+        '<div class="input-wrap">' + icon('user') + '<input class="text-input" id="userInput" autocomplete="username" placeholder="请输入用户名" enterkeyhint="next" value="' + escapeHtml(savedUser) + '"></div>' +
+        '<label class="field-label" for="pwInput">密码</label>' +
+        '<div class="input-wrap">' + ICON_LOCK + '<input class="text-input" id="pwInput" type="password" autocomplete="current-password" placeholder="请输入密码" enterkeyhint="' + (savedApi ? 'go' : 'next') + '">' +
+        '<button class="icon-btn" type="button" id="togglePassword" aria-label="显示密码" aria-pressed="false">' + ICON_EYE + '</button></div>' +
+        '<label class="field-label" for="apiInput">服务器地址</label>' +
+        '<div class="input-wrap">' + icon('server') + '<input class="text-input" id="apiInput" inputmode="url" enterkeyhint="go" autocapitalize="none" spellcheck="false" autocomplete="off" placeholder="例如 192.168.1.10" value="' + escapeHtml(savedApi) + '"></div>' +
+        '<p class="field-note">输入服务器的局域网 IP，默认端口为 10600</p>' +
+        '<div id="loginError" class="error-hint" role="alert"></div>' +
+        '<button class="btn btn-primary" id="loginOk" type="submit">登录' + icon('arrow') + '</button>' +
+        '</form></div>'
     );
-    setTimeout(function () { var u = $('#userInput'); if (u) u.focus(); }, 100);
-    async function submit() {
+    var passwordInput = $('#pwInput');
+    var apiInput = $('#apiInput');
+    var btn = $('#loginOk');
+    var hint = $('#loginError');
+    $('#togglePassword').onclick = function () {
+      var show = passwordInput.type === 'password';
+      passwordInput.type = show ? 'text' : 'password';
+      this.setAttribute('aria-pressed', String(show));
+      this.setAttribute('aria-label', show ? '隐藏密码' : '显示密码');
+    };
+    $('#loginForm').onkeydown = function (e) {
+      if (e.key !== 'Enter' || e.isComposing) return;
+      if (e.target === $('#userInput')) { e.preventDefault(); passwordInput.focus(); }
+      else if (e.target === passwordInput && !apiInput.value.trim()) { e.preventDefault(); apiInput.focus(); }
+    };
+    function error(message, field) {
+      hint.textContent = message;
+      if (field) field.focus();
+      else hint.scrollIntoView({ block: 'nearest' });
+    }
+    $('#loginForm').onsubmit = async function (e) {
+      e.preventDefault();
+      if (btn.disabled) return;
       var username = $('#userInput').value.trim();
-      var password = $('#pwInput').value;
-      var api = $('#apiInput').value.trim();
-      var btn = $('#loginOk');
-      if (!api) {
-        $('#loginError').textContent = '请填写后端地址：电脑局域网 IP（如 http://192.168.1.10:10600）';
-        shakeModal();
-        return;
-      }
+      var password = passwordInput.value;
+      var api = apiInput.value.trim().replace(/\/+$/, '');
+      if (!username) return error('请输入用户名', $('#userInput'));
+      if (!password) return error('请输入密码', passwordInput);
+      if (!api) return error('请输入服务器地址', apiInput);
+      if (/^(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?$/.test(api)) api = 'http://' + api + (api.includes(':') ? '' : ':10600');
+      try {
+        var address = new URL(api);
+        if (!/^https?:$/.test(address.protocol) || address.username || address.password || address.search || address.hash) throw new Error();
+      } catch (err) { return error('请填写局域网 IP 或完整的 HTTP / HTTPS 地址', apiInput); }
+      apiInput.value = api;
+      document.activeElement.blur();
       Store.setApiBase(api);
+      hint.textContent = '';
       btn.disabled = true;
       btn.textContent = '登录中…';
       try {
         var res = await Store.login(username, password);
-        var user = res.user;
-        Store.setApiBase(api);
-        // 只记住用户名与后端地址（绝不保存密码）
-        try {
-          localStorage.setItem('taizhang_username', username);
-          localStorage.setItem('taizhang_api_base', api);
-        } catch (e) { /* ignore */ }
+        try { localStorage.setItem('taizhang_username', username); } catch (err) {}
         closeModal();
-        if (res.mustChangePassword) {
-          toast('首次登录请先修改初始密码', 'warn');
-          showPwdChangeModal(true);
-          return;
-        }
-        if (els.searchBar) els.searchBar.classList.remove('hidden');
-        toast('欢迎回来，' + (user.displayName || user.username));
-        afterLogin();
-      } catch (e) {
-        var msg = (e && e.message) ? e.message : '登录失败';
-        if (typeof msg !== 'string') { try { msg = JSON.stringify(msg); } catch (ee) { msg = String(msg); } }
+        if (res.mustChangePassword) showPwdChangeModal(true);
+        else afterLogin();
+      } catch (err) {
+        var msg = err.message || '登录失败';
         if (/failed to fetch|network|fetch|load failed|net::ERR/i.test(msg)) {
-          msg = '无法连接服务器，请确认：①后端地址填电脑局域网 IP（不要用 127.0.0.1）；②平板与电脑同一局域网；③电脑防火墙放行 10600 端口。';
+          msg = '无法连接服务器，请核对 IP 和端口，并确认平板与电脑在同一局域网。';
         }
-        // 后端 422 等返回的 detail 是数组，补全到错误信息里便于排查
-        if (e && e.payload && e.payload.detail) {
-          try { msg += '（' + JSON.stringify(e.payload.detail) + '）'; } catch (ee) { /* ignore */ }
-        }
-        $('#loginError').textContent = msg;
+        error(msg);
         btn.disabled = false;
-        btn.textContent = '登 录';
-        shakeModal();
+        btn.innerHTML = '登录' + icon('arrow');
       }
-    }
-    function shakeModal() {
-      var card = $('#loginModal .modal-card');
-      if (card) { card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake'); }
-    }
-    $('#loginOk').addEventListener('click', submit);
-    $('#pwInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') submit(); });
-    $('#apiInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') submit(); });
-    $('#loginCancel').addEventListener('click', closeModal);
-    $('#loginModal').addEventListener('click', function (e) { if (e.target === this) closeModal(); });
+    };
   }
-
   /* ---------------- 目录自动检测刷新（后台改颜色/名称后实时生效） ---------------- */
   var _pollTimer = null;
   function startCatalogPolling() {
     if (_pollTimer) return;
     _pollTimer = setInterval(async function () {
       try {
+        if (els.overlayRoot.firstChild) return;
         var changed = await Store.pollCatalog();
-        if (changed) {
+        if (changed && Store.user()) {
+          clearSelection();
+          resetInput();
+          cabinet = -1;
           Scene3D.rebuildAll(true);
+          renderCabinets();
           toast('目录配置已更新');
         }
       } catch (e) { /* 网络暂时不可用则跳过本轮 */ }
@@ -214,35 +235,31 @@
     if (_pollTimer) { clearInterval(_pollTimer); _pollTimer = null; }
   }
 
-  async function afterLogin() {
-    try {
-      await Store.loadCatalog();
-      if (els.searchBar) els.searchBar.classList.remove('hidden');
+  function afterLogin() {
+    // 登录成功再创建画布。恢复会话时，首帧直接绘制已加载的目录。
+    if (!sceneReady) {
+      Scene3D.init(els.scene);
+      sceneReady = true;
+    } else {
+      Scene3D.resize();
       Scene3D.rebuildAll(true);
-      renderUserUI();
-      startCatalogPolling();
-      toast('目录已同步');
-    } catch (e) {
-      toast('加载目录失败：' + (e.message || e), 'err');
     }
+    renderUserUI();
+    renderCabinets();
+    els.workspace.classList.remove('signed-out');
+    startCatalogPolling();
   }
 
   async function logout() {
-    await Store.logout();
     stopCatalogPolling();
-    cancelLocate(false);      // 退出时收起定位高亮 / 标签 / 分页，避免信息残留
-    cancelBoxFocus(false);
-    hidePager();
-    hideFoundTag();
-    if (els.searchBar) els.searchBar.classList.add('hidden');
-    hideDetailBtn();
-    Scene3D.rebuildAll(false);
+    clearSelection();
+    resetInput();
+    cabinet = -1;
+    await Store.logout();
+    if (sceneReady) Scene3D.rebuildAll(false);
     closeModal();
-    renderUserUI();
     showLogin();
-    toast('已退出登录');
   }
-
   function renderUserUI() {
     var u = Store.user();
     var label = $('#userLabel');
@@ -258,7 +275,7 @@
     openModal(
       '<div class="modal" id="userMenuModal">' +
       '<div class="modal-card user-menu-card">' +
-      '<div class="modal-title">' + ICON_LOGO + '<span>当前用户</span></div>' +
+      '<div class="modal-title">' + icon('user') + '<span>当前用户</span></div>' +
       '<div class="user-menu-info"><b>' + escapeHtml(u.displayName || u.username) + '</b>' +
       '<span>@' + escapeHtml(u.username) + ' · ' + (u.role === 'admin' ? '管理员' : u.role === 'editor' ? '编辑' : '只读') + '</span></div>' +
       '<div class="modal-actions" style="flex-direction:column;gap:10px">' +
@@ -293,18 +310,20 @@
       (force ? '' : '<button class="btn btn-ghost" id="pwdCancel" type="button" style="width:100%">取消</button>') +
       '</div></div></div>'
     );
-    setTimeout(function () { var i = $('#pwdOld'); if (i) i.focus(); }, 100);
+    if (!matchMedia('(pointer: coarse)').matches) $('#pwdOld').focus();
     $('#pwdOk').addEventListener('click', submitPwdChange);
     var can = $('#pwdCancel');
     if (can) can.addEventListener('click', closeModal);
     $('#pwdModal').addEventListener('click', function (e) {
       if (e.target === this && !force) closeModal();
     });
-    $('#pwdNew').addEventListener('keydown', function (e) { if (e.key === 'Enter') submitPwdChange(); });
+    $('#pwdOld').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('#pwdNew').focus(); });
+    $('#pwdNew').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('#pwdConfirm').focus(); });
     $('#pwdConfirm').addEventListener('keydown', function (e) { if (e.key === 'Enter') submitPwdChange(); });
   }
 
   async function submitPwdChange() {
+    if ($('#pwdOk').disabled) return;
     var oldP = $('#pwdOld').value;
     var newP = $('#pwdNew').value;
     var cfP = $('#pwdConfirm').value;
@@ -315,6 +334,7 @@
     if (newP !== cfP) { errBox.textContent = '两次输入的新密码不一致'; return; }
     if (newP === oldP) { errBox.textContent = '新密码不能与原密码相同'; return; }
     var btn = $('#pwdOk');
+    if ($('#pwdCancel')) $('#pwdCancel').disabled = true;
     btn.disabled = true; btn.textContent = '提交中…';
     try {
       await Store.changePassword(oldP, newP);
@@ -323,10 +343,11 @@
       closeModal();
       toast('密码修改成功');
       if (wasForce) {
-        if (els.searchBar) els.searchBar.classList.remove('hidden');
-        afterLogin();
+        try { await Store.loadCatalog(); afterLogin(); }
+        catch (loadError) { showLogin(); toast('目录加载失败，请重新登录', 'err'); }
       }
     } catch (e) {
+      if ($('#pwdCancel')) $('#pwdCancel').disabled = false;
       errBox.textContent = e.message || '修改失败';
       btn.disabled = false; btn.textContent = '确认修改';
     }
@@ -336,40 +357,10 @@
   function openBoxDetail(key) {
     var info = Scene3D.boxInfo(key);
     if (!info) return;
-    cancelLocate(false);
+    if (key !== (activeKey || focusKey)) focusBox(key);
     detailKey = key;
-    showDetailBtn();
-    // 若尚未聚焦到该盒子（如外部直接调用），先执行飞行动画
-    if (focusKey !== key) {
-      focusKey = key;
-      Scene3D.flyToBox(key, 1.0, function () {
-        if (focusKey === key) Scene3D.setFocusBox(key);
-      });
-    }
     showDetailModal(info.ci, info.si, info.bi);
   }
-
-  function focusBoxFirstTime(key) {
-    // 首次点击：聚焦放大（与查找定位相同的效果）
-    cancelLocate(false);
-    cancelBoxFocus(false);
-    focusKey = key;
-    showDetailBtn();
-    // 触屏端没有 hover 气泡，点选后必须自己把「名称 + 柜·层」显示出来，
-    // 否则用户点完不知道点到了哪一本（APK 端尤其明显）。
-    showFoundTag();
-    Scene3D.flyToBox(key, 1.0, function () {
-      if (focusKey === key) Scene3D.setFocusBox(key);
-    });
-  }
-
-  function showDetailBtn() {
-    if (els.btnBoxDetail) els.btnBoxDetail.hidden = false;
-  }
-  function hideDetailBtn() {
-    if (els.btnBoxDetail) els.btnBoxDetail.hidden = true;
-  }
-
   function showDetailModal(ci, si, bi) {
     var name = Store.data.cabinets[ci].shelves[si][bi];
     var code = Store.codeOf(ci, si, bi);
@@ -380,12 +371,12 @@
       '<div class="modal-card detail-card">' +
       '<div class="detail-head">' +
       '<div class="modal-title"><span class="ic-wrap">' + ICON_FILE + '</span>台账详情</div>' +
-      '<button class="modal-x" id="detailClose" type="button" aria-label="关闭详情" title="关闭（Esc）">×</button>' +
+      '<button class="icon-btn modal-x" id="detailClose" type="button" aria-label="关闭详情" title="关闭（Esc）">' + icon('x') + '</button>' +
       '</div>' +
       '<div class="detail-body">' +
-      '<div class="detail-loc">' + ICON_PIN + '<span>' + escapeHtml(loc) + '</span></div>' +
-      '<div class="detail-name-readonly"><b>' + escapeHtml(code) + ' · ' + escapeHtml(name) + '</b></div>' +
-      '<div class="detail-date">档案日期：<b>' + escapeHtml(dateText) + '</b></div>' +
+      '<div class="detail-name-readonly"><b>' + escapeHtml(name) + '</b></div>' +
+      '<div class="detail-meta"><div class="detail-loc">' + ICON_PIN + escapeHtml(loc) + '</div>' +
+      '<span>编号 <b>' + escapeHtml(code) + '</b></span><span>档案日期 <b>' + escapeHtml(dateText) + '</b></span></div>' +
       '<div class="detail-files-head"><span>台账文件</span><span class="file-count" id="fileCount"></span></div>' +
       '<div class="detail-files" id="detailFiles"><span class="shelf-empty">加载中…</span></div>' +
       '</div>' +
@@ -407,11 +398,16 @@
     if (!box) return;
     box.innerHTML = '<span class="shelf-empty">加载中…</span>';
     var files;
-    try { files = await Store.listFiles(ci, si, bi); } catch (e) { files = []; }
+    try { files = await Store.listFiles(ci, si, bi); } catch (e) {
+      box.innerHTML = '<div class="empty">文件加载失败<button class="btn btn-ghost" type="button">重新加载</button></div>';
+      box.querySelector('button').onclick = function () { renderBoxFiles(ci, si, bi); };
+      return;
+    }
+    if (!box.isConnected) return;
     var fc = $('#fileCount');
     if (fc) fc.textContent = files.length ? files.length + ' 个文件' : '';
     if (!files.length) {
-      box.innerHTML = '<div style="text-align:center;padding:32px 0;color:var(--text-3)"><div style="font-size:40px;opacity:.4;margin-bottom:8px">📂</div>暂无文件</div>';
+      box.innerHTML = '<div class="empty">' + ICON_FILE + '暂无文件</div>';
       return;
     }
     box.innerHTML = files.map(function (f) {
@@ -473,10 +469,10 @@
     openModal(
       '<div class="modal" id="viewerModal">' +
       '<div class="modal-card viewer-card">' +
-      '<div class="modal-title"><span class="ic-wrap">' + ICON_FILE + '</span>' + escapeHtml(f.originalName) + '</div>' +
-      '<div class="wm-note">内部资料 · 仅供查看 · 请勿外传</div>' +
+      '<div class="detail-head"><div class="viewer-title"><div class="modal-title">' + escapeHtml(f.originalName) + '</div>' +
+      '<div class="wm-note">内部资料 · 仅供查看 · 请勿外传</div></div>' +
+      '<button class="btn btn-ghost" id="viewerClose" type="button">返回详情</button></div>' +
       '<div class="viewer-body">' + inner + '</div>' +
-      '<div class="modal-actions"><button class="btn btn-ghost" id="viewerClose" type="button">关闭</button></div>' +
       '</div></div>'
     );
     if (kind === 'text') {
@@ -498,7 +494,7 @@
     if (kind === 'word') renderWordPreview(preview);
     if (kind === 'word-legacy') renderLegacyWordPreview(f);
     if (kind === 'ppt') renderPptPreview(preview);
-    $('#viewerClose').addEventListener('click', function () { openModal(''); showDetailModalFromCache(); });
+    $('#viewerClose').addEventListener('click', showDetailModalFromCache);
     $('#viewerModal').addEventListener('click', function (e) { if (e.target === this) $('#viewerClose').click(); });
   }
 
@@ -514,6 +510,7 @@
       return base.replace('/download', '/preview').replace(/[?&]name=[^&]*/, '') + '&page=' + p;
     }
     function pdfFail() {
+      if (!img.isConnected) return;
       // 图片加载失败：可能是服务器未运行、渲染失败或预览票据过期；
       // 给出准确提示并提供重试 / 下载，而不是笼统归咎“后端不支持”。
       var box = $('.pdf-viewer');
@@ -537,6 +534,8 @@
       });
     }
     function load() {
+      if (!img.isConnected) return;
+      $('.viewer-body').scrollTop = 0;
       img.onerror = function () { pdfFail(); };
       img.src = previewUrl(cur);
       pageLabel.textContent = '第 ' + cur + ' / ' + (total || '?') + ' 页';
@@ -648,365 +647,484 @@
     }
   }
 
-  /* ---------------- 搜索建议 ---------------- */
-  function buildSuggest(q) {
-    q = (q || '').trim();
-    var box = els.searchSuggest;
-    if (!box) return;
-    if (!q) { hideSuggest(); return; }
-    hidePager();   // 正在输入新关键词：上一个关键词的分页条先收起，避免与建议面板重叠
-    var all = [];
-    Store.data.cabinets.forEach(function (c, ci) {
-      var codes = c.codes || [];
-      c.shelves.forEach(function (shelf, si) {
-        var shelfCodes = codes[si] || [];
-        shelf.forEach(function (name, bi) {
-          var code = (shelfCodes[bi] || '');
-          if (name.toLowerCase().indexOf(q.toLowerCase()) >= 0 || String(code).toLowerCase().indexOf(q.toLowerCase()) >= 0) {
-            all.push({ ci: ci, si: si, bi: bi, name: name, code: code });
-          }
-        });
-      });
-    });
-    suggestItems = all.slice(0, 8);
-    suggestIdx = -1;
-    if (!suggestItems.length) {
-      box.innerHTML = '<div class="suggest-item" style="color:var(--text-3);cursor:default"><span class="s-name">未找到「' + escapeHtml(q) + '」相关台账</span></div>';
-      box.classList.add('show');
-      return;
-    }
-    box.innerHTML = suggestItems.map(function (r, i) {
-      return '<div class="suggest-item" data-i="' + i + '">' +
-        '<svg class="s-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>' +
-        '<span class="s-name">' + (r.code ? '<b class="s-code">' + escapeHtml(r.code) + '</b> ' : '') + highlightMatch(r.name, q) + '</span>' +
-        '<span class="s-loc">' + (r.ci + 1) + '号柜·' + layerNo(r.si) + '层</span></div>';
-    }).join('');
-    box.classList.add('show');
-    box.querySelectorAll('.suggest-item[data-i]').forEach(function (item) {
-      item.addEventListener('click', function () {
-        var i = Number(item.dataset.i);
-        var r = suggestItems[i];
-        if (r) {
-          els.searchInput.value = r.name;
-          hideSuggest();
-          locateResult(r);
-        }
-      });
-    });
+  /* ---------------- 档案柜与按层目录 ---------------- */
+  function cabinetName(i) {
+    return Store.data.cabinets[i].name || (i + 1) + '号柜';
   }
 
-  function locateResult(r) {
-    // 从“输入建议”直接定位时也要清掉之前点选盒子的聚焦状态，
-    // 否则顶部“查看详情”会指向旧盒子（点对了却打开错台账）。
-    cancelBoxFocus(false);
-    results = [r];
-    resultIndex = 0;
-    activeKey = r.ci + '-' + r.si + '-' + r.bi;
-    updatePager();
-    Scene3D.flyToBox(activeKey, 1.15, function () {
-      if (activeKey !== r.ci + '-' + r.si + '-' + r.bi) return;
-      Scene3D.setDimTarget(activeKey);
-      Scene3D.showMarker(activeKey);
-      showFoundTag();
+  function renderCabinets() {
+    var names = Store.data.cabinets.map(function (c, i) { return escapeHtml(cabinetName(i)); });
+    els.cabinetNav.innerHTML = names.map(function (name, i) {
+      return '<button type="button" class="btn" data-cab="' + i + '">' + name + '</button>';
+    }).join('');
+    els.cabinetLabels.innerHTML = names.map(function (name, i) {
+      return '<button type="button" tabindex="-1" data-cab="' + i + '" hidden>' + name + '</button>';
+    }).join('');
+    updateView();
+  }
+
+  // 标注跟随三维投影。空间不足时让位给工具栏和档案盒。
+  function positionLabels() {
+    var selected = activeKey || focusKey;
+    var rect = els.scene.getBoundingClientRect();
+    if (selected) {
+      var p = Scene3D.project(selected);
+      els.locator.hidden = !p || !p.visible || p.y < rect.top + 44;
+      if (!els.locator.hidden) {
+        els.locator.style.left = p.x + 'px';
+        els.locator.style.top = p.y + 'px';
+      }
+      return;
+    }
+    var labels = els.cabinetLabels.children;
+    var hintTop = $('#gestureHint').getBoundingClientRect().top || rect.bottom;
+    var prev = -Infinity;
+    for (var i = 0; i < labels.length; i++) {
+      var label = labels[i], point = Scene3D.projectCabinet(i, false, rect);
+      var minSpace = i === cabinet ? 48 : 105;
+      var below = point && point.y < rect.top + minSpace;
+      if (below) point = Scene3D.projectCabinet(i, true, rect);
+      label.hidden = !point || !point.visible || (cabinet >= 0 && i !== cabinet) ||
+        (below && point.y + 48 > hintTop) ||
+        point.x < 32 || point.x > innerWidth - 32 || point.x - prev < 64;
+      if (label.hidden) continue;
+      prev = point.x;
+      label.classList.toggle('below', below);
+      label.style.left = point.x + 'px';
+      label.style.top = point.y + 'px';
+      label.classList.toggle('current', i === cabinet);
+    }
+  }
+
+  function updateView() {
+    var selected = activeKey || focusKey;
+    var list = Store.data.cabinets;
+    var current = list[cabinet];
+    var count = 0;
+    (current ? [current] : list).forEach(function (c) {
+      c.shelves.forEach(function (s) { count += s.length; });
     });
+    $('#viewTitle').textContent = current ? cabinetName(cabinet) : '档案柜总览';
+    $('#viewStats').textContent = (current ? current.shelves.length + ' 层' : list.length + ' 个档案柜') + ' · ' + count + ' 个档案盒';
+    $('#gestureText').textContent = matchMedia('(pointer: coarse)').matches
+      ? '轻触档案盒查看 · 双指缩放' : '点击档案盒查看 · 滚轮缩放';
+    els.workspace.classList.toggle('has-selection', !!selected);
+    els.selection.hidden = !selected;
+    els.cabinetLabels.hidden = !!selected;
+    els.locator.hidden = true;
+    els.btnBoxDetail.hidden = !selected;
+    els.cabinetNav.hidden = !!selected;
+    els.btnHome.setAttribute('aria-pressed', String(!selected && !current));
+    els.cabinetNav.querySelectorAll('button').forEach(function (btn, i) {
+      btn.setAttribute('aria-pressed', String(i === cabinet));
+      if (i === cabinet && !selected) btn.scrollIntoView({block:'nearest',inline:'nearest'});
+    });
+    if (!selected) return;
+    var r = Scene3D.boxInfo(selected);
+    if (!r) return;
+    var loc = Store.posLabel(r) + ' · 第' + (r.bi + 1) + '个';
+    els.locator.innerHTML = '<span>' + escapeHtml(r.code) + '</span>';
+    $('#foundTag').innerHTML = '<b><span class="code">' + escapeHtml(r.code) + '</span>' +
+      '<span class="title-text">' + escapeHtml(r.name) + '</span></b><small>' + ICON_PIN + loc + '</small>';
+    var total = activeKey ? results.length : list[r.ci].shelves[r.si].length;
+    els.resultPager.hidden = total < 2;
+    $('#pgText').textContent = (activeKey ? '结果 ' : '本层 ') + ((activeKey ? resultIndex : r.bi) + 1) + ' / ' + total;
+  }
+
+  function goToCabinet(i) {
+    resetInput();
+    clearSelection();
+    cabinet = i;
+    updateView();
+    if (i < 0) Scene3D.resetView();
+    else fitView();
+  }
+
+  function fitView() {
+    var key = activeKey || focusKey;
+    if (key) Scene3D.flyToBox(key, 0.5, function () {
+      if (activeKey === key) {
+        Scene3D.setDimTarget(key);
+        Scene3D.showMarker(key);
+      } else if (focusKey === key) Scene3D.setFocusBox(key);
+    });
+    else if (cabinet >= 0) Scene3D.flyToCabinet(cabinet, 0.55);
+    else Scene3D.flyToOverview(0.55);
+  }
+
+  function openDirectory() {
+    var list = Store.data.cabinets;
+    if (!list.length) { toast('暂无档案柜', 'warn'); return; }
+    var selected = Scene3D.boxInfo(activeKey || focusKey);
+    var ci = selected ? selected.ci : Math.max(0, cabinet);
+    var si = selected ? selected.si : list[ci].shelves.length - 1;
+    openModal(
+      '<div class="modal" id="directoryModal"><div class="modal-card directory-card">' +
+      '<div class="detail-head"><div class="modal-title">' + icon('list') + '台账目录</div>' +
+      '<button type="button" class="icon-btn modal-x" id="closeDirectory" aria-label="关闭目录">' + icon('x') + '</button></div>' +
+      '<div class="directory-filters"><select id="dirCabinet" aria-label="选择档案柜">' +
+      list.map(function (c, i) { return '<option value="' + i + '">' + escapeHtml(cabinetName(i)) + '</option>'; }).join('') +
+      '</select><div id="dirShelves"></div></div>' +
+      '<div id="dirList"></div></div></div>');
+    var select = $('#dirCabinet'), tabs = $('#dirShelves'), rows = $('#dirList');
+    select.value = ci;
+    function renderRows() {
+      var shelf = list[ci].shelves[si] || [];
+      tabs.innerHTML = list[ci].shelves.map(function (_, i) {
+        return '<button class="btn" type="button" data-shelf="' + i + '" aria-pressed="' + (i === si) + '">第' + layerNo(i) + '层</button>';
+      }).reverse().join('');
+      rows.innerHTML = shelf.map(function (name, bi) {
+        var key = Store.keyOf(ci,si,bi);
+        return '<button class="dir-row" type="button" data-key="' + key + '" aria-current="' + (key === (activeKey || focusKey)) + '">' +
+          '<span class="ordinal">' + (bi + 1) + '</span><span class="code">' + escapeHtml(Store.codeOf(ci,si,bi)) + '</span>' +
+          '<span class="dir-name">' + escapeHtml(name) + '</span>' + icon('next') + '</button>';
+      }).join('') || '<div class="empty">本层暂无台账</div>';
+      rows.scrollTop = 0;
+      var current = rows.querySelector('[aria-current="true"]');
+      if (current) current.scrollIntoView({block:'nearest'});
+    }
+    select.onchange = function () { ci = Number(select.value); renderRows(); };
+    tabs.onclick = function (e) {
+      var btn = e.target.closest('[data-shelf]');
+      if (btn) { si = Number(btn.dataset.shelf); renderRows(); }
+    };
+    rows.onclick = function (e) {
+      var btn = e.target.closest('[data-key]');
+      if (!btn) return;
+      closeModal();
+      cabinet = ci;
+      focusBox(btn.dataset.key);
+    };
+    $('#closeDirectory').onclick = closeModal;
+    renderRows();
+  }
+
+  /* ---------------- 搜索与定位 ---------------- */
+  function searchQuery() {
+    var q = els.searchInput.value.trim();
+    if (!keyboardQuery || !q || Store.find(q).length) return q;
+    // 输入法可能为中文听写添加句末标点，或将编号分成几段。优先保留原样匹配。
+    var plain = q.replace(/[。？！.?!，,]+$/, '').trim();
+    var compact = plain.replace(/\s+/g, '');
+    if (plain && plain !== q && Store.find(plain).length) return plain;
+    return compact && compact !== q && Store.find(compact).length ? compact : q;
+  }
+
+  function buildSuggest() {
+    var q = searchQuery();
+    if (!q) return hideSuggest();
+    var box = els.searchSuggest;
+    suggestItems = Store.find(q);
+    suggestIdx = -1;
+    box.innerHTML = suggestItems.length
+      ? '<div class="suggest-count">找到 ' + suggestItems.length + ' 处匹配</div>' +
+        suggestItems.map(function (r, i) {
+          return '<div class="suggest-item" role="option" id="suggest-' + i + '" data-i="' + i + '">' +
+            '<span class="code">' + highlightMatch(r.code, q) + '</span><span class="s-name">' + highlightMatch(r.name, q) +
+            '</span><span class="s-loc">' + Store.posLabel(r) + '</span></div>';
+        }).join('')
+      : '<div class="empty">没有找到相关台账，请换个名称或编号</div>';
+    box.scrollTop = 0;
+    box.classList.add('show');
+    els.searchInput.setAttribute('aria-expanded','true');
   }
 
   function hideSuggest() {
-    if (els.searchSuggest) els.searchSuggest.classList.remove('show');
+    clearTimeout(suggestTimer);
+    els.searchSuggest.classList.remove('show');
+    els.searchInput.setAttribute('aria-expanded','false');
+    els.searchInput.removeAttribute('aria-activedescendant');
     suggestItems = [];
     suggestIdx = -1;
   }
 
-  /* ---------------- 多命中：第 i / N 处切换 ---------------- */
-  function ensurePager() {
-    if (els.resultPager) return;
-    var el = document.createElement('div');
-    el.className = 'result-pager';
-    el.id = 'resultPager';
-    el.hidden = true;
-    el.innerHTML =
-      '<button type="button" class="pg-btn" id="pgPrev" title="上一处" aria-label="上一处">‹</button>' +
-      '<span class="pg-text" id="pgText"></span>' +
-      '<button type="button" class="pg-btn" id="pgNext" title="下一处" aria-label="下一处">›</button>';
-    document.body.appendChild(el);
-    els.resultPager = el;
-    $('#pgPrev').addEventListener('click', function () { gotoResult(resultIndex - 1); });
-    $('#pgNext').addEventListener('click', function () { gotoResult(resultIndex + 1); });
-  }
-
-  function updatePager() {
-    if (!els.resultPager) return;
-    if (results.length > 1) {
-      $('#pgText').textContent = '第 ' + (resultIndex + 1) + ' / ' + results.length + ' 处';
-      els.resultPager.hidden = false;
-    } else {
-      els.resultPager.hidden = true;
-    }
-  }
-
-  function hidePager() { if (els.resultPager) els.resultPager.hidden = true; }
-
-  function gotoResult(i) {
-    if (results.length < 2) return;
-    resultIndex = (i + results.length) % results.length;
-    showResult(false);
-  }
-
-  /* ---------------- 检索 ---------------- */
-  function clearSearchInput() {
-    if (els.searchInput) els.searchInput.value = '';
-    if (els.btnClearSearch) els.btnClearSearch.hidden = true;
-    clearTimeout(suggestTimer);
+  function resetInput() {
+    cancelVoice();
+    keyboardQuery = false;
     hideSuggest();
-    cancelLocate(false);
-    cancelBoxFocus(false);   // 清空搜索即回到浏览态：收起“查看详情”，不留指向旧盒子的按钮
-    els.searchInput.focus();
+    els.searchInput.value = '';
+    els.btnClearSearch.hidden = true;
+    els.searchInput.blur();
   }
 
-  function doSearch() {
-    var q = els.searchInput.value.trim();
-    if (!q) { toast('请输入台账名称', 'warn'); els.searchInput.focus(); return; }
-    clearTimeout(suggestTimer);
-    hideSuggest();
-    cancelBoxFocus(false);
-    cancelLocate(false);
-    results = Store.find(q);
-    if (!results.length) {
-      hidePager();
-      toast('未找到「' + q + '」相关台账（按台账名称或文档编号查找）', 'warn');
-      return;
-    }
-    resultIndex = 0;
-    showResult(true);
-  }
-
-  function showResult(isFirst) {
-    if (!results.length) return;
-    var r = results[resultIndex];
-    activeKey = r.ci + '-' + r.si + '-' + r.bi;
-    updatePager();
-    if (isFirst && results.length > 1) toast('共找到 ' + results.length + ' 处匹配，可点下方「‹ ›」切换', 'warn');
-    Scene3D.flyToBox(activeKey, 1.15, function () {
-      if (activeKey !== r.ci + '-' + r.si + '-' + r.bi) return;
-      Scene3D.setDimTarget(activeKey);
-      Scene3D.showMarker(activeKey);
-      showFoundTag();
-    });
-  }
-
-  // 定位状态不再自动收回：用户要照着标签走到柜子前取件，
-  // 10 秒自动飞回总览会把这一步打断。退出定位的显式入口：主页按钮 / 清空搜索 / 点选其它盒子。
-  function cancelLocate(restore) {
-    var had = activeKey !== null;
-    activeKey = null;
-    Scene3D.clearMarker();
-    Scene3D.clearDim();
-    hideFoundTag();
-    hidePager();
+  function clearSelection() {
+    els.boxTip.hidden = true;
+    if (focusKey) Scene3D.clearFocusBox();
+    if (activeKey) { Scene3D.clearMarker(); Scene3D.clearDim(); }
+    activeKey = focusKey = null;
     results = [];
     resultIndex = 0;
-    if (restore && had) Scene3D.flyToOverview(1.0);
   }
 
-  /* ---------------- 定位标签 ---------------- */
-  function ensureFoundTag() {
-    if (els.foundTag) return;
-    els.foundTag = document.createElement('div');
-    els.foundTag.id = 'foundTag';
-    els.foundTag.className = 'found-tag';
-    document.body.appendChild(els.foundTag);
+  function doSearch(index) {
+    cancelVoice();
+    var q = searchQuery();
+    if (!q) { els.searchInput.focus(); toast('请输入台账名称或编号', 'warn'); return; }
+    if (keyboardQuery) els.searchInput.value = q;
+    keyboardQuery = false;
+    var matches = typeof index === 'number' ? suggestItems : Store.find(q);
+    hideSuggest();
+    els.btnClearSearch.hidden = false;
+    els.searchInput.blur();
+    clearSelection();
+    if (!matches.length) {
+      updateView();
+      fitView();
+      toast('没有找到相关台账，请换个名称或编号', 'warn');
+      return;
+    }
+    results = matches;
+    showResult(typeof index === 'number' ? index : 0);
   }
-  function showFoundTag() { ensureFoundTag(); els.foundTag.hidden = false; }
-  function hideFoundTag() { if (els.foundTag) els.foundTag.hidden = true; }
 
-  function cancelBoxFocus(restore) {
-    if (focusTimer) { clearTimeout(focusTimer); focusTimer = null; }
-    if (focusKey) { Scene3D.clearFocusBox(); focusKey = null; hideFoundTag(); }
-    hideDetailBtn();
-    if (restore) Scene3D.flyToOverview(1.0);
+  function showResult(i) {
+    resultIndex = (i + results.length) % results.length;
+    var r = results[resultIndex];
+    var key = Store.keyOf(r.ci, r.si, r.bi);
+    Scene3D.clearMarker();
+    Scene3D.clearDim();
+    activeKey = key;
+    updateView();
+    fitView();
   }
 
-  /* ---------------- 悬浮提示 ---------------- */
+  function focusBox(key) {
+    clearSelection();
+    resetInput();
+    focusKey = key;
+    updateView();
+    fitView();
+  }
+
+  function stepSelection(delta) {
+    cancelVoice();
+    if (activeKey && results.length > 1) showResult(resultIndex + delta);
+    else if (focusKey) {
+      var r = Scene3D.boxInfo(focusKey);
+      var count = Store.data.cabinets[r.ci].shelves[r.si].length;
+      if (count > 1) focusBox(Store.keyOf(r.ci, r.si, (r.bi + delta + count) % count));
+    }
+  }
+
   function showHoverTip(key) {
     var info = Scene3D.boxInfo(key);
-    if (!info) return;
     var p = Scene3D.project(key);
-    if (!p || !p.visible) { els.boxTip.hidden = true; return; }
-    var hint = (focusKey === key) ? '再次点击收回' : '点击聚焦放大';
-    els.boxTip.innerHTML = (info.code ? escapeHtml(info.code) + ' ' : '') + escapeHtml(info.name) +
-      '<small>' + (info.ci + 1) + '号柜 · 第 ' + layerNo(info.si) + ' 层 · ' + hint + '</small>';
-    els.boxTip.style.left = p.x + 'px';
-    els.boxTip.style.top = p.y + 'px';
+    if (!info || !p || !p.visible || key === activeKey || key === focusKey) { els.boxTip.hidden = true; return; }
+    els.boxTip.innerHTML = escapeHtml(info.code + '  ' + info.name) + '<small>' + Store.posLabel(info) + '</small>';
+    els.boxTip.style.left = Math.max(130, Math.min(innerWidth - 130, p.x)) + 'px';
+    els.boxTip.style.top = Math.max(158, p.y) + 'px';
     els.boxTip.hidden = false;
   }
 
   function boxClickHandler(key) {
-    if (!Store.user()) { showLogin(); return; }
-    if (detailKey) return; // 详情弹窗已打开，忽略场景点击
+    if (!Store.user() || els.overlayRoot.firstChild) return;
     if (focusKey === key) {
-      // 再次点击同一个已聚焦的台账 → 收回（台账恢复原大小，镜头保持在放大界面）
-      cancelBoxFocus(false);
-    } else {
-      // 首次点击 → 聚焦放大（与查找定位相同的飞行动画）
-      focusBoxFirstTime(key);
+      clearSelection();
+      updateView();
+    } else focusBox(key);
+  }
+  /* ---------------- 语音输入 ---------------- */
+  function endVoice() {
+    clearTimeout(recognition.timer);
+    recognition = null;
+    els.voiceStatus.hidden = true;
+    els.searchBar.classList.remove('listening');
+    els.btnVoice.classList.remove('listening');
+    els.btnVoice.setAttribute('aria-pressed', 'false');
+    els.btnVoice.title = '语音输入';
+  }
+
+  function cancelVoice() {
+    if (!recognition) return;
+    var session = recognition;
+    endVoice();
+    if (session.abort) {
+      try { session.abort(); } catch (e) { /* 识别服务已关闭 */ }
     }
   }
 
-  /* ---------------- 语音输入 ---------------- */
-  function toggleVoice() {
-    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) { els.searchInput.focus(); toast('已打开键盘，可使用输入法自带的语音按钮输入', 'warn'); return; }
-    if (recognition) { try { recognition.stop(); } catch (e) { /* noop */ } return; }
-    try {
-      recognition = new SR();
-      recognition.lang = 'zh-CN';
-      recognition.interimResults = true;
-      recognition.maxAlternatives = 1;
-      els.btnVoice.classList.add('listening');
-      recognition.onresult = function (e) {
-        var t = '';
-        for (var i = 0; i < e.results.length; i++) t += e.results[i][0].transcript;
-        els.searchInput.value = t;
-        if (els.btnClearSearch) els.btnClearSearch.hidden = !t;
-      };
-      recognition.onerror = function () { recognition = null; els.btnVoice.classList.remove('listening'); els.searchInput.focus(); };
-      recognition.onend = function () {
-        recognition = null;
-        els.btnVoice.classList.remove('listening');
-        if (els.searchInput.value.trim()) doSearch();
-      };
-      recognition.start();
-    } catch (e) { recognition = null; els.btnVoice.classList.remove('listening'); els.searchInput.focus(); }
+  function androidInput() {
+    var cap = window.Capacitor;
+    return cap && (cap.platform === 'android' || (cap.getPlatform && cap.getPlatform() === 'android') ||
+      (cap.Plugins && cap.Plugins.LedgerInput));
   }
 
-  /* ---------------- 恢复主界面 ---------------- */
-  function restoreMainView() {
-    cancelBoxFocus(false);
-    cancelLocate(false);
+  function openVoiceKeyboard() {
+    // 必须在点击回调内同步聚焦，输入法才能接收语音转写的文字。
+    var input = els.searchInput;
+    keyboardQuery = true;
+    input.focus();
+    input.setSelectionRange(0, input.value.length);
     hideSuggest();
-    detailKey = null;
-    closeModal();
-    // 直接恢复主界面视图（不重新拉取数据/重建场景，避免卡顿）；数据更新由后台目录自动检测轮询负责
-    Scene3D.flyToOverview(0.8);
+    var plugins = window.Capacitor.Plugins;
+    if (plugins && plugins.LedgerInput) {
+      plugins.LedgerInput.showKeyboard().catch(function () { /* 聚焦仍会请求系统键盘 */ });
+    }
+    toast('点键盘上的麦克风，说完后点「查找」');
   }
 
-  /* ---------------- 初始化 ---------------- */
+  function voiceError(code) {
+    if (code === 'aborted') return;
+    var messages = {
+      'not-allowed': '浏览器未允许语音输入，请检查此网站的麦克风权限',
+      'service-not-allowed': '语音服务被禁用，请检查系统语音设置',
+      'audio-capture': '麦克风不可用，请检查是否被占用',
+      'no-speech': '没有听清，请再说一次',
+      'network': '语音服务连接失败，请检查网络或使用输入法语音',
+      'language-not-supported': '请在系统语音服务中启用中文，或使用输入法语音',
+      'busy': '语音服务正忙，请稍后重试',
+      'insecure': '浏览器语音需要 HTTPS 或本机地址，可用输入法语音',
+      'unavailable': '未检测到语音服务，请使用输入法的麦克风'
+    };
+    if (code !== 'no-speech' && code !== 'busy') els.searchInput.focus();
+    toast(messages[code] || '语音识别失败，请重试或使用输入法语音', 'warn');
+  }
+
+  function toggleVoice() {
+    if (recognition) { cancelVoice(); return; }
+    if (androidInput()) { openVoiceKeyboard(); return; }
+    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!window.isSecureContext) { voiceError('insecure'); return; }
+    if (!SR) { voiceError('unavailable'); return; }
+    hideSuggest();
+    els.searchInput.blur();
+    els.voiceStatus.hidden = false;
+    els.searchBar.classList.add('listening');
+    els.btnVoice.classList.add('listening');
+    els.btnVoice.setAttribute('aria-pressed', 'true');
+    els.btnVoice.title = '取消语音输入';
+    var session = recognition = {};
+    session.timer = setTimeout(function () {
+      if (recognition !== session) return;
+      cancelVoice();
+      voiceError('no-speech');
+    }, 30000);
+    function finish(text, error) {
+      // 取消、切换档案柜或手动输入后，旧识别回调不能覆盖现在的搜索。
+      if (recognition !== session) return;
+      endVoice();
+      var q = String(text || '').trim().replace(/[。？！.?!，,]+$/, '').trim();
+      if (error || !q) { voiceError(error || 'no-speech'); return; }
+      var compact = q.replace(/\s+/g, '');
+      if (compact !== q && !Store.find(q).length && Store.find(compact).length) q = compact;
+      els.searchInput.value = q;
+      doSearch();
+    }
+    try {
+      var web = new SR();
+      session.abort = function () { web.abort(); };
+      web.lang = 'zh-CN';
+      web.interimResults = false;
+      web.maxAlternatives = 1;
+      web.onresult = function (e) {
+        var result = e.results[e.resultIndex || 0];
+        if (result && result.isFinal && result[0]) finish(result[0].transcript);
+      };
+      web.onerror = function (e) { finish('', e.error); };
+      web.onend = function () { finish('', 'no-speech'); };
+      web.start();
+    } catch (e) { finish('', e.name === 'NotAllowedError' ? 'not-allowed' : 'failed'); }
+  }
+
+  // Android 系统返回键和桌面 Esc 按同样的层次退出。
+  function goBack() {
+    if (recognition) { cancelVoice(); return true; }
+    if (els.overlayRoot.firstChild) return closeTopModal();
+    if (els.searchSuggest.classList.contains('show') || document.activeElement === els.searchInput) {
+      hideSuggest();
+      els.searchInput.blur();
+    } else if (activeKey || focusKey || els.searchInput.value) goToCabinet(cabinet);
+    else if (cabinet >= 0) goToCabinet(-1);
+    else return false;
+    return true;
+  }
+
   function init() {
-    els.btnUser = $('#btnUser');
-    els.btnHome = $('#btnHome');
-    els.searchBar = $('#searchBar');
-    els.searchInput = $('#searchInput');
-    els.btnSearch = $('#btnSearch');
-    els.btnVoice = $('#btnVoice');
-    els.btnClearSearch = $('#btnClearSearch');
-    els.btnBoxDetail = $('#btnBoxDetail');
-    els.boxTip = $('#boxTip');
-    els.toastWrap = $('#toastWrap');
-    els.overlayRoot = $('#overlayRoot');
-    els.searchSuggest = $('#searchSuggest');
-    ensurePager();
-
-    els.btnUser.addEventListener('click', openUserMenu);
-    els.btnHome.addEventListener('click', restoreMainView);
-    els.btnSearch.addEventListener('click', doSearch);
-    els.btnClearSearch.addEventListener('click', clearSearchInput);
-
-    // 点遮罩关闭最上层弹窗（查看器→详情→用户菜单；登录/强制改密不响应）
-    els.overlayRoot.addEventListener('click', function (e) {
-      if (e.target && e.target.id === 'modalBackdrop') closeTopModal();
+    ['workspace','scene','searchBar','searchInput','btnVoice','voiceStatus','btnClearSearch','btnBoxDetail','btnHome','cabinetNav','cabinetLabels','locator',
+      'selection','resultPager','boxTip','toastWrap','overlayRoot','searchSuggest'].forEach(function (id) {
+      els[id] = document.getElementById(id);
     });
-    // Esc 关闭最上层弹窗（原来全前端只有搜索建议用到 Esc，弹窗一律关不掉）
+    $('#btnUser').onclick = openUserMenu;
+    $('#btnDirectory').onclick = openDirectory;
+    $('#resetScene').onclick = els.btnHome.onclick = function () { goToCabinet(-1); };
+    els.cabinetLabels.onclick = els.cabinetNav.onclick = function (e) {
+      var btn = e.target.closest('[data-cab]');
+      if (btn) goToCabinet(Number(btn.dataset.cab));
+    };
+    $('#zoomIn').onclick = function () { Scene3D.zoomBy(0.78); };
+    $('#zoomOut').onclick = function () { Scene3D.zoomBy(1 / 0.78); };
+    $('#fitView').onclick = fitView;
+    $('#btnSearch').onclick = function () { doSearch(); };
+    $('#pgPrev').onclick = function () { stepSelection(-1); };
+    $('#pgNext').onclick = function () { stepSelection(1); };
+    $('#exitSelection').onclick = els.btnClearSearch.onclick = function () { goToCabinet(cabinet); };
+    els.btnVoice.onclick = toggleVoice;
+    if (androidInput()) {
+      els.btnVoice.title = '打开键盘，使用输入法语音';
+      els.btnVoice.setAttribute('aria-label', els.btnVoice.title);
+      els.btnVoice.removeAttribute('aria-pressed');
+    }
+    $('#voiceCancel').onclick = cancelVoice;
+    window.addEventListener('pagehide', cancelVoice);
+    els.btnBoxDetail.onclick = function () { if (!detailKey) openBoxDetail(activeKey || focusKey); };
+    els.overlayRoot.onclick = function (e) {
+      if (e.target.id === 'modalBackdrop') closeTopModal();
+    };
     document.addEventListener('keydown', function (e) {
-      if (e.key !== 'Escape') return;
-      if (!els.overlayRoot || !els.overlayRoot.firstChild) return;
-      if (closeTopModal()) {
-        var inp = $('#searchInput');
-        if (inp && !inp.closest('.modal')) inp.focus();
+      if (e.isComposing) return;
+      if (e.key === 'Escape') { goBack(); return; }
+      if (els.overlayRoot.firstChild || e.target === els.searchInput) return;
+      if ((activeKey || focusKey) && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        e.preventDefault();
+        stepSelection(e.key === 'ArrowRight' ? 1 : -1);
       }
     });
     els.searchInput.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter') { doSearch(); return; }
-      // 多命中时：← / → 切换上一处 / 下一处（输入建议下拉打开时优先给下拉用）
-      if (!suggestItems.length && results.length > 1 && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Enter') {
         e.preventDefault();
-        gotoResult(resultIndex + (e.key === 'ArrowRight' ? 1 : -1));
+        doSearch(suggestIdx < 0 ? undefined : suggestIdx);
         return;
       }
-      // 键盘上下选择建议
-      if (!suggestItems.length) return;
-      if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        suggestIdx = Math.min(suggestIdx + 1, suggestItems.length - 1);
-        updateSuggestActive();
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        suggestIdx = Math.max(suggestIdx - 1, -1);
-        updateSuggestActive();
-      } else if (e.key === 'Escape') {
-        hideSuggest();
-      }
+      if (!suggestItems.length || !['ArrowDown','ArrowUp'].includes(e.key)) return;
+      e.preventDefault();
+      if (suggestIdx >= 0) $('#suggest-' + suggestIdx).classList.remove('active');
+      suggestIdx = Math.max(0, Math.min(suggestIdx + (e.key === 'ArrowDown' ? 1 : -1), suggestItems.length - 1));
+      var item = $('#suggest-' + suggestIdx);
+      item.classList.add('active');
+      item.scrollIntoView({block:'nearest'});
+      els.searchInput.setAttribute('aria-activedescendant',item.id);
     });
     els.searchInput.addEventListener('input', function () {
-      if (els.btnClearSearch) els.btnClearSearch.hidden = !els.searchInput.value;
-      clearTimeout(suggestTimer);
-      var q = els.searchInput.value.trim();
-      if (!q) { hideSuggest(); return; }
-      suggestTimer = setTimeout(function () {
-        // 这 180ms 内用户可能已经点了「查找」/清空，或输入框已失焦：
-        // 那就不要再把建议面板补弹出来（否则会盖住搜索结果，也与分页条叠在一起）
-        if (els.searchInput.value.trim() !== q || document.activeElement !== els.searchInput) return;
-        buildSuggest(q);
-      }, 180);
+      cancelVoice();
+      hideSuggest();
+      els.btnClearSearch.hidden = !els.searchInput.value;
+      if (!els.searchInput.value.trim()) {
+        if (activeKey) { clearSelection(); updateView(); fitView(); }
+      } else suggestTimer = setTimeout(buildSuggest, 150);
     });
-    els.searchInput.addEventListener('blur', function () {
-      setTimeout(hideSuggest, 200);
+    els.searchInput.addEventListener('focus', function () { cancelVoice(); buildSuggest(); });
+    els.searchSuggest.addEventListener('pointerdown', function (e) { e.preventDefault(); });
+    els.searchSuggest.onclick = function (e) {
+      var item = e.target.closest('[data-i]');
+      if (item) doSearch(Number(item.dataset.i));
+    };
+    document.addEventListener('pointerdown', function (e) {
+      if (!els.searchBar.contains(e.target)) hideSuggest();
     });
-    els.btnVoice.addEventListener('click', toggleVoice);
-
-    if (els.btnBoxDetail) {
-      els.btnBoxDetail.addEventListener('click', function () {
-        if (!Store.user()) { showLogin(); return; }
-        if (detailKey) return; // 详情弹窗已打开
-        if (focusKey) openBoxDetail(focusKey);
-      });
-    }
-
+    els.searchBar.addEventListener('focusout', function (e) {
+      if (e.relatedTarget && !els.searchBar.contains(e.relatedTarget)) hideSuggest();
+    });
     Scene3D.onBoxHover(function (key) {
       if (key) showHoverTip(key);
       else els.boxTip.hidden = true;
     });
     Scene3D.onBoxClick(boxClickHandler);
-    Scene3D.onFrame(updateFoundTag);
+    Scene3D.onFrame(positionLabels);
   }
-
-  function updateSuggestActive() {
-    if (!els.searchSuggest) return;
-    var items = els.searchSuggest.querySelectorAll('.suggest-item[data-i]');
-    items.forEach(function (el, i) {
-      el.classList.toggle('active', i === suggestIdx);
-    });
-    if (suggestIdx >= 0 && suggestItems[suggestIdx]) {
-      els.searchInput.value = suggestItems[suggestIdx].name;
-      if (els.btnClearSearch) els.btnClearSearch.hidden = false;
-    }
-  }
-
-  function updateFoundTag() {
-    // 搜索定位用 activeKey，点选聚焦用 focusKey —— 两条路径都要能看到名称与位置
-    var key = activeKey || focusKey;
-    if (!key) { if (els.foundTag) els.foundTag.hidden = true; return; }
-    if (!els.foundTag || els.foundTag.hidden) return;
-    var info = Scene3D.boxInfo(key);
-    if (!info) return;
-    var p = Scene3D.project(key);
-    if (!p || !p.visible) { els.foundTag.hidden = true; return; }
-    els.foundTag.innerHTML = '<b>' + (info.code ? escapeHtml(info.code) + ' ' : '') + escapeHtml(info.name) + '</b><small>' + (info.ci + 1) + '号柜 · 第 ' + layerNo(info.si) + ' 层</small>';
-    els.foundTag.style.left = p.x + 'px';
-    els.foundTag.style.top = p.y + 'px';
-  }
-
   window.UI = {
     init: init,
+    goBack: goBack,
     doSearch: doSearch,
     showLogin: showLogin,
     showPwdChangeModal: showPwdChangeModal,

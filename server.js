@@ -1155,7 +1155,10 @@ function serveStatic(req, res, url) {
     const ext = path.extname(filePath).toLowerCase();
     res.writeHead(200, {
       'Content-Type': MIME[ext] || 'application/octet-stream',
-      ...SECURITY_HEADERS
+      ...SECURITY_HEADERS,
+      ...(filePath === path.join(WWW, 'index.html') ? {
+        'Permissions-Policy': 'camera=(), microphone=(self), geolocation=()'
+      } : {})
     });
     fs.createReadStream(filePath).pipe(res);
   });
