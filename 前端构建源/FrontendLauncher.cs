@@ -28,8 +28,8 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
-[assembly: AssemblyInformationalVersion("V261218")]
-[assembly: AssemblyFileVersion("26.12.18.20")]
+[assembly: AssemblyInformationalVersion("V261227")]
+[assembly: AssemblyFileVersion("26.12.27.20")]
 
 namespace TaizhangFrontend
 {

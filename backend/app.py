@@ -24,7 +24,7 @@ from backend.security import client_ip, hash_password, ip_allowed, request_allow
 
 # 后端升级协议按三段式版本校验，产品版本单独展示。
 VERSION = "5.1.0"
-DISPLAY_VERSION = "V261218"
+DISPLAY_VERSION = "V261227"
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
@@ -195,6 +195,8 @@ def create_app() -> FastAPI:
         # Random identity differentiates this actual API from a different program on the same port.
         return {"ok": True, "service": "taizhang-backend", "version": VERSION, "pid": os.getpid(),
                 "displayVersion": DISPLAY_VERSION,
+                "buildTag": "V261227-20261227",
+                "capabilities": ["audit-filters", "backup-jobs", "single-port-10600"],
                 "started": getattr(request.app.state, "started", 0), "probe": probe,
                 "managed": bool(request.app.state.managed_update), "identity": token if probe or request.app.state.managed_update else ""}
 

@@ -1,0 +1,72 @@
+﻿台账查找 V261227 发布说明（单端口版）—— 改动与验证说明
+=========================================================================
+
+构建标记：V261227-20261227（/api/health 的 buildTag/capabilities 可核对）
+本版 V261227 在 V261218 基础上修复并发布；包内只保留一个 TaizhangBackend.exe；不再打包或使用 TaizhangFrontend-*.exe 与 10500 端口。
+
+一、操作日志筛选（backend/routers/audit.py + backend/admin_web/index.html）
+- GET /api/audit 新增参数：start、end（YYYY-MM-DD，北京时间，含当天）、username（精确）、action（精确）、
+  ip（模糊）、q（关键词，匹配详情/用户名/IP/操作类型，LIKE 特殊字符已转义）、limit（1~1000）、offset。
+- 返回新增：total、limit、offset、users（出现过的用户候选）、actions（出现过的操作候选）、timezone。
+- 时间显示由 UTC 改为北京时间（UTC+8），解决之前日志比实际时间早 8 小时的问题；日期筛选按北京时间换算为 UTC 边界。
+- 后台页面新增：开始/结束日期、用户下拉、操作类型下拉、IP、关键词、查询/重置；
+  匹配总数与当前条数、每页 100/300/500/1000 条、上一页/下一页/刷新；空结果显示区分“暂无日志”与“没有符合条件的日志”。
+
+二、备份与还原改进（backend/services.py、backend/routers/backup.py、后台页面）
+背景问题：原备份在请求线程里用 ZIP_DEFLATED 把所有附件（图片/PDF/Office 本就已压缩）再压一遍，且全部放在内存 BytesIO；
+前端只有一个无反馈的“下载备份”按钮，数据大时用户无法判断是在压缩还是卡死。
+改动：
+1) 新增后台异步备份任务：
+   POST /api/backup/jobs           创建任务（已有运行中任务时复用，不重复打包）
+   GET  /api/backup/jobs/{id}      返回 state/stage/percent/doneFiles/totalFiles/processedBytes/totalBytes/
+                                   currentFile/elapsedSeconds/fileName/size/downloadUrl/error
+   GET  /api/backup/jobs/{id}/download?key=...  用任务随机凭证直接流式下载成品 zip（Content-Length 为实际文件大小）
+2) 新 build_backup_file()：边读边写磁盘临时 .part，成功后原子改名为 data/backups/taizhang-backup-时间-任务号.zip。
+   - 附件使用 ZIP_STORED（不再重复压缩），catalog.json/用户等小数据仍压缩；按 1MiB 分块回报进度。
+   - 失败自动清理 .part；后台按文件数、字节数、当前文件名实时回报。
+3) 服务器 data/backups 自动保留最近 3 份成品备份，清理更早的以及超过 1 天的残留 .part。
+4) 后台页面：点击「创建备份并下载（zip）」立即显示进度面板（阶段、百分比、进度条、字节/文件数/用时/当前文件）；
+   完成后显示大小与文件名并自动触发下载，同时提供「下载备份文件（zip）」按钮可再次下载；再次点击主按钮创建新备份。
+5) 还原：上传阶段显示百分比与“正在上传备份文件…”，xhr.upload.onload 后立即显示“上传完成，服务器正在校验备份并还原数据，请勿关闭页面…”；
+   最终成功/失败都有明确文字提示；按钮完成后恢复。
+6) 旧 GET /api/backup 同步接口保留兼容（附件同样改为 ZIP_STORED），新页面不再使用它。
+7) 备份 zip 内的 catalog.json 结构、版本号保持 version 4，文件清单/用户清单字段不变，旧还原逻辑可直接还原新 zip；已做往返还原实测。
+
+三、取消 10500 前端，统一 10600 单端口
+- 后端原本就具备：/ 返回内嵌 www 三维前端（css/js/img 已挂载根路径），/admin 返回后台管理；/api/* 提供接口。
+- 不再提供/打包 TaizhangFrontend-*.exe；包内新增/替换脚本：
+  启动台账.vbs：启动 TaizhangBackend.exe（TEMP/TMP 指向 data\tmp），等待 /api/health 返回新功能标记后打开 http://127.0.0.1:10600/
+  启动后台.vbs：同上，打开 http://127.0.0.1:10600/admin
+  停止台账.vbs：停止监听 10500~10505 与 10600 的进程（便于从旧版升级，同时清理旧 10500 前端与 10600 后端）
+- 启动脚本若发现 10600 上是旧版后端（/api/health 无 backup-jobs 能力标记），会提示先运行「停止台账.vbs」再启动，避免误连旧程序。
+- /api/health 增加 buildTag 与 capabilities（audit-filters、backup-jobs、single-port-10600），便于核对部署版本。
+- 前端登录页在 10600 同源访问时会自动把服务器地址填为当前地址；其它设备访问 http://<IP>:10600/ 正常。
+- 之前三项修复全部保留：后台上传文件夹按钮事件冒泡修复、拖拽解析顶层 walk 修复+文件管理页整页拖入、三维前端查看画面 0.8 比例缩放（www/css/style.css .viewer-card）。
+
+四、修改的源码文件
+  backend/routers/audit.py        日志筛选、分页、北京时间
+  backend/routers/backup.py       备份任务、进度、凭证下载、保留清理
+  backend/services.py             build_backup_file 流式打包 + 旧 build_backup 附件 ZIP_STORED
+  backend/app.py                  /api/health 增加 buildTag/capabilities
+  backend/admin_web/index.html    日志筛选/分页 UI、备份进度/下载/还原提示 UI、之前的拖拽/上传修复
+  www/css/style.css               查看画面 0.8 缩放
+  包内 VBS 启动/停止脚本          单端口 10600 方案
+
+五、验证结果
+1) 后端 API（隔离测试库，verify_new_api.py）：31/31 通过
+   - 日志：总数/排序、日期北京时间边界（UTC 16:30→次日 00:30 包含，前一天 23:59 排除）、用户、操作类型、IP、关键词、%/_ 转义、组合 AND、分页不重叠、空结果、非法日期提示、候选列表。
+   - 备份：任务创建、完成状态、100%、文件名、下载地址、错误凭证 403、Content-Length 与大小一致、zip 完整性、清单/用户/文件内容、附件 ZIP_STORED、下载写入审计、还原往返、旧同步接口兼容。
+   - 大数据量：上传 100×3,000,000 字节（约 286 MiB）测试附件，备份 1.0 秒完成；每 15ms 轮询共采集 51 个样本（50 个 running 样本、50 个不同的已处理字节值），证明进度真实递增；大备份可下载且大小一致；
+     随后多次备份验证 data/backups 最终保留最近 3 份。
+2) 后台页面（无头 Chrome，verify_ui_new.js）：19/19 通过
+   - 日志默认加载、每页 300→100 重算 3 页、上一页/下一页/禁用状态、最后一页条数；按用户、操作类型、关键词、IP、日期、组合筛选、空状态提示、重置。
+   - 备份：点击后立即显示进度面板；完成后 100%、阶段“备份已就绪”、详情与下载按钮；自动下载得到 zip；点击“下载备份文件（zip）”再次触发下载（服务端审计记录 1→2）；上传备份还原成功并显示“还原成功…”。
+3) 之前功能回归（上一轮已测，本轮代码保留）：
+   - 后台上传按钮只触发对应输入框、真实选择文件夹上传保留两级目录、真实拖拽文件到上传区/页面任意位置、拖入整个文件夹递归上传，源码版 11/11 与打包版 6/6 通过。
+   - 三维前端查看画面 0.8：1440/1366/1024/800 视口 15/15 通过。
+
+六、说明与限制
+- 备份任务记录保存在后端进程内存中；后端重启后旧任务不可查询，但 data/backups 里的成品 zip 仍保留（当前页面不提供历史列表，需要时可直接从 data/backups 取）。
+- 备份包不包含 data/audit.log、app.db 原文件与 secret.key；包含目录、附件、用户（含密码哈希与强制改密标记）。整目录复制 data 才能连同审计日志、密钥一起冷备。
+- 大数据（数 GB）首选“停服务后 robocopy 整目录复制 data 到另一块盘/NAS”的冷备方案；内置在线备份适合随时下载留档。
+- 仅重建 Windows 后端 EXE；Android APK / 鸿蒙包未重新构建。

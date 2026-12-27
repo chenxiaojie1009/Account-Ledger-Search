@@ -3,7 +3,7 @@
     "bundleName": "com.taizhang.sim",
     "vendor": "taizhang",
     "versionCode": 26000020,
-    "versionName": "V261218",
+    "versionName": "V261227",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }

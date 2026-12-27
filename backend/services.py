@@ -1,6 +1,7 @@
 """领域服务：台账目录、柜体配置、备份还原（与 FastAPI 路由解耦）"""
 import io
 import json
+import time
 import uuid
 import zipfile
 from datetime import datetime
@@ -337,7 +338,8 @@ def build_backup(db: Session) -> bytes:
             safe_name = clean_filename(f.original_name)
             stored_name = f"files/{f.id}__{safe_name}"
             try:
-                z.write(p, stored_name)
+                # 上传的图片/PDF/Office 等本身已经是压缩格式，直接原样存入 zip，速度快很多。
+                z.write(p, stored_name, compress_type=zipfile.ZIP_STORED)
             except Exception:
                 continue
             manifest["files"].append({
@@ -362,6 +364,99 @@ def build_backup(db: Session) -> bytes:
             })
         z.writestr("catalog.json", json.dumps(manifest, ensure_ascii=False, indent=2))
     return buf.getvalue()
+
+
+def build_backup_file(db: Session, dest_path, progress=None) -> int:
+    """把全量备份流式写入磁盘 zip 文件，并回报进度（供后台异步备份任务使用）。
+
+    - 台账目录/用户等小 JSON 用 DEFLATED；上传附件用 ZIP_STORED，不重复压缩，显著缩短大备份耗时。
+    - 按 1 MiB 分块复制并回调进度；dest_path 应是临时 .part 路径，成功后由调用方原子改名。
+    返回最终 zip 文件字节数。
+    """
+    entries = []
+    for f in db.query(File).order_by(File.id).all():
+        p = config.UPLOAD_DIR / f.stored_name
+        if not p.exists():
+            continue
+        safe_name = clean_filename(f.original_name)
+        stored_name = f"files/{f.id}__{safe_name}"
+        try:
+            size = p.stat().st_size
+        except OSError:
+            continue
+        entries.append((f, p, safe_name, stored_name, size))
+
+    total_files = len(entries)
+    total_bytes = sum(e[4] for e in entries)
+    manifest = {
+        "version": 4,
+        "createdAt": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "cabinets": get_catalog(db),
+        "labelConfig": get_label_config(db),
+        "files": [],
+        "users": [],
+    }
+    for f, p, safe_name, stored_name, size in entries:
+        manifest["files"].append({
+            "id": f.id,
+            "cabinetId": f.box_cabinet_id,
+            "shelf": f.box_shelf,
+            "slot": f.box_slot,
+            "originalName": safe_name,
+            "storedName": stored_name,
+            "mime": f.mime,
+            "size": size,
+            "relativePath": f.relative_path or "",
+        })
+    for u in db.query(User).order_by(User.id).all():
+        manifest["users"].append({
+            "id": u.id,
+            "username": u.username,
+            "passwordHash": u.password_hash,
+            "displayName": u.display_name or u.username,
+            "role": u.role,
+            "mustChangePassword": bool(u.must_change_password),
+        })
+
+    def report(stage, done_files=0, processed=0, current=""):
+        if progress:
+            progress({
+                "stage": stage,
+                "doneFiles": done_files,
+                "totalFiles": total_files,
+                "processedBytes": processed,
+                "totalBytes": total_bytes,
+                "currentFile": current,
+            })
+
+    done_files = 0
+    processed = 0
+    report("正在准备文件清单…", 0, 0, "")
+    with zipfile.ZipFile(dest_path, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
+        z.writestr("catalog.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+        for f, p, safe_name, stored_name, size in entries:
+            report("正在打包文件", done_files, processed, safe_name)
+            try:
+                st = p.stat()
+                zi = zipfile.ZipInfo(stored_name, date_time=time.localtime(st.st_mtime)[:6])
+                zi.compress_type = zipfile.ZIP_STORED
+                zi.external_attr = 0o600 << 16
+                with p.open("rb") as src, z.open(zi, "w") as dst:
+                    while True:
+                        chunk = src.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        dst.write(chunk)
+                        processed += len(chunk)
+                        report("正在打包文件", done_files, processed, safe_name)
+            except OSError:
+                # 单个附件在备份期间被删除/不可读：跳过它，不影响其余数据；进度总量按实际处理计。
+                total_bytes = max(processed, total_bytes - size)
+                continue
+            done_files += 1
+            report("正在打包文件", done_files, processed, safe_name)
+    report("正在完成备份文件…", done_files, processed, "")
+    return Path(dest_path).stat().st_size
 
 
 def _validate_backup_manifest(manifest: dict) -> Optional[str]:

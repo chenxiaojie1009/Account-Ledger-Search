@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%234f7df9'/%3E%3Crect x='12' y='18' width='14' height='30' rx='2' fill='%23fff' opacity='.92'/%3E%3Crect x='32' y='18' width='14' height='30' rx='2' fill='%23fff' opacity='.92'/%3E%3C/svg%3E">
-<title>台账后台管理 V261218</title>
+<title>台账后台管理 V261227</title>
 <style>
 :root {
   --accent: #4f7df9;
@@ -375,13 +375,42 @@ table.data-table {
 .data-table .u-handle { font-size: 12px; color: var(--text-3); }
 .role-sel { height: 34px; padding: 0 10px; border: 1.5px solid var(--line); border-radius: 9px; font-size: 13px; background: #fff; color: var(--text); }
 .role-sel:focus { border-color: var(--accent); }
-.role-badge { display: inline-flex; align-items: center; gap: 5px; padding: 5px 12px; border-radius: 20px; font-size: 12.5px; font-weight: 600; }
+.role-badge { display: inline-flex; align-items: center; gap: 5px; padding: 5px 12px; border-radius: 20px; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
 .role-badge.role-admin { background: rgba(79,125,249,.1); color: var(--accent-deep); }
 .role-badge.role-viewer { background: rgba(156,163,175,.12); color: #6b7280; }
-.mono { font-family: Consolas, "Courier New", monospace; font-size: 12.5px; }
+.mono { font-family: Consolas, "Courier New", monospace; font-size: 12.5px; white-space: nowrap; }
 .table-wrap { overflow-x: auto; margin-top: 12px; }
-.audit-toolbar { margin-top: 12px; }
 .text-muted { color: var(--text-3); }
+
+/* 操作日志筛选与分页 */
+.audit-filters {
+  display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: flex-end;
+  background: var(--fill); border: 1px solid var(--line); border-radius: var(--r-md);
+  padding: 14px 16px;
+}
+.audit-filters .af-group { display: flex; flex-direction: column; gap: 5px; min-width: 132px; flex: 1 1 132px; }
+.audit-filters .af-group.af-grow { flex: 2 1 210px; }
+.audit-filters label { font-size: 12px; color: var(--text-2); font-weight: 600; }
+.audit-filters .input { height: 36px; padding: 0 10px; font-size: 13px; width: 100%; min-width: 0; box-sizing: border-box; background: #fff; }
+.audit-filters .af-actions { display: flex; gap: 8px; flex: none; }
+.audit-toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-top: 10px; font-size: 13px; color: var(--text-2); }
+.audit-pager { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.audit-pager .audit-limit { height: 32px; font-size: 12.5px; padding: 0 8px; background: #fff; }
+.audit-pager .btn:disabled { opacity: .45; cursor: not-allowed; }
+.audit-page-info { color: var(--text-3); font-size: 12.5px; white-space: nowrap; }
+.audit-note { margin-top: 8px; font-size: 12px; color: var(--text-3); }
+
+/* 备份进度 */
+.backup-progress { margin-top: 16px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--fill); }
+.backup-progress-head { display: flex; justify-content: space-between; gap: 12px; font-size: 13.5px; font-weight: 600; color: var(--text-2); }
+.backup-progress-head b { color: var(--accent-deep); font-variant-numeric: tabular-nums; }
+.backup-track { height: 10px; margin-top: 10px; border-radius: 999px; background: #dfe7ef; overflow: hidden; }
+.backup-bar { height: 100%; width: 0; border-radius: 999px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width .25s ease; }
+.backup-detail { margin-top: 8px; font-size: 12.5px; color: var(--text-3); line-height: 1.6; overflow-wrap: anywhere; }
+.backup-done-actions { margin-top: 10px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.backup-hint { margin-top: 12px; font-size: 12.5px; color: var(--text-3); line-height: 1.6; }
+.backup-hint code { background: var(--fill); padding: 1px 6px; border-radius: 5px; }
+.err-text.backup-msg { color: var(--text-2); font-weight: 500; }
 
 /* 配置 */
 .config-unit {
@@ -725,11 +754,11 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
             <svg viewBox="0 0 24 24" fill="none" stroke="var(--accent-deep)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:19px;height:19px"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             台账备份 / 还原
           </h3>
-          <p class="card-sub">备份会打包：台账目录、已上传文件、用户账号。还原后按备份内容直接覆盖当前数据。</p>
+          <p class="card-sub">备份会打包：台账目录、已上传文件、用户账号。备份在服务器后台异步打包，下方实时显示阶段与进度；图片 / PDF / Office 等已压缩文件不再重复压缩，打包完成后自动下载。还原后按备份内容直接覆盖当前数据，请先保留好备份文件。</p>
           <div style="display:flex;gap:10px;flex-wrap:wrap">
             <button id="backupDownBtn" class="btn btn-primary">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-              下载备份（zip）
+              创建备份并下载（zip）
             </button>
             <button id="backupUpBtn" class="btn btn-ghost">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
@@ -737,7 +766,17 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
             </button>
             <input id="backupFile" type="file" accept=".zip" style="display:none">
           </div>
-          <div class="err-text" id="backupMsg"></div>
+          <div class="backup-progress" id="backupProgress" hidden>
+            <div class="backup-progress-head"><span id="backupStage">准备中…</span><b id="backupPercent">0%</b></div>
+            <div class="backup-track"><div class="backup-bar" id="backupBar"></div></div>
+            <div class="backup-detail" id="backupDetail"></div>
+            <div class="backup-done-actions" id="backupDoneActions" hidden>
+              <button type="button" class="btn btn-primary btn-sm" id="backupSaveBtn">下载备份文件（zip）</button>
+              <span class="backup-detail" id="backupSavedInfo"></span>
+            </div>
+          </div>
+          <div class="backup-hint">数据量很大时，备份完成约需数秒到数分钟（取决于附件总大小），期间请不要关闭后台页面。服务器 <code>data\backups</code> 会自动保留最近 3 份成品备份；也可直接整目录复制 <code>data</code> 文件夹做冷备（含数据库、附件和密钥，恢复时整目录放回即可）。</div>
+          <div class="err-text backup-msg" id="backupMsg"></div>
         </div>
       </section>
 
@@ -746,10 +785,34 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
         <div class="card">
           <h3>
             <svg viewBox="0 0 24 24" fill="none" stroke="var(--accent-deep)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:19px;height:19px"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></svg>
-            操作日志（最近 300 条）
+            操作日志
           </h3>
-          <p class="card-sub">记录登录、文件上传/预览/下载、备份还原、用户管理等关键操作，用于发现内网资料异常访问。</p>
-          <div class="audit-toolbar"><button id="auditRefresh" class="btn btn-ghost btn-sm">刷新</button></div>
+          <p class="card-sub">记录登录、文件上传/预览/下载、备份还原、用户管理等关键操作，用于发现内网资料异常访问。支持按时间、用户、操作类型、IP 与关键词组合筛选。</p>
+          <form class="audit-filters" id="auditFilters" autocomplete="off">
+            <div class="af-group"><label for="auditStart">开始日期</label><input type="date" id="auditStart" class="input"></div>
+            <div class="af-group"><label for="auditEnd">结束日期</label><input type="date" id="auditEnd" class="input"></div>
+            <div class="af-group"><label for="auditUser">用户</label><select id="auditUser" class="input"><option value="">全部用户</option></select></div>
+            <div class="af-group"><label for="auditAction">操作类型</label><select id="auditAction" class="input"><option value="">全部操作</option></select></div>
+            <div class="af-group"><label for="auditIp">IP</label><input type="text" id="auditIp" class="input" placeholder="如 192.168.1" maxlength="64"></div>
+            <div class="af-group af-grow"><label for="auditQ">关键词</label><input type="text" id="auditQ" class="input" placeholder="详情 / 文件名 / 用户名 / IP" maxlength="120"></div>
+            <div class="af-actions"><button type="submit" class="btn btn-primary btn-sm" id="auditSearchBtn">查询</button><button type="button" id="auditReset" class="btn btn-ghost btn-sm">重置</button></div>
+          </form>
+          <div class="audit-note">时间按北京时间（UTC+8）显示与筛选；开始、结束日期均包含当天。</div>
+          <div class="audit-toolbar">
+            <span id="auditCount">—</span>
+            <div class="audit-pager">
+              <select id="auditLimit" class="input audit-limit" aria-label="每页条数">
+                <option value="100">每页 100 条</option>
+                <option value="300" selected>每页 300 条</option>
+                <option value="500">每页 500 条</option>
+                <option value="1000">每页 1000 条</option>
+              </select>
+              <button type="button" id="auditPrev" class="btn btn-ghost btn-sm">上一页</button>
+              <span class="audit-page-info" id="auditPageInfo">第 1 / 1 页</span>
+              <button type="button" id="auditNext" class="btn btn-ghost btn-sm">下一页</button>
+              <button type="button" id="auditRefresh" class="btn btn-ghost btn-sm">刷新</button>
+            </div>
+          </div>
           <div class="table-wrap"><table class="data-table">
             <thead><tr><th>时间</th><th>用户</th><th>操作</th><th>详情</th><th>IP</th></tr></thead>
             <tbody id="auditBody"></tbody>
@@ -1283,11 +1346,18 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
     var out = [];
     function walk(entry, prefix) {
       return new Promise(function (resolve) {
+        if (!entry) { resolve(); return; }
         if (entry.isFile) {
-          entry.file(function (file) {
-            out.push({ file: file, rel: prefix + file.name });
-            resolve();
-          }, function () { resolve(); });
+          // 个别环境里 entry.file 可能既不成功也不失败；加超时避免整个拖拽队列卡死。
+          var done = false;
+          var finish = function () { if (!done) { done = true; resolve(); } };
+          var timer = setTimeout(finish, 15000);
+          try {
+            entry.file(function (file) {
+              out.push({ file: file, rel: prefix + file.name });
+              clearTimeout(timer); finish();
+            }, function () { clearTimeout(timer); finish(); });
+          } catch (e) { clearTimeout(timer); finish(); }
         } else if (entry.isDirectory) {
           var reader = entry.createReader();
           var kids = [];
@@ -1306,22 +1376,28 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
         } else { resolve(); }
       });
     }
-    return Promise.all(items).then(function () { return out; });
+    // 关键：顶层拖入的文件 / 文件夹也要逐个 walk；此前漏掉这一步，真实拖拽解析结果恒为空。
+    return Promise.all(items.map(function (it) { return walk(it, ''); })).then(function () { return out; });
   }
 
   function dropToEntries(dt) {
     var entries = [];
     var items = dt.items;
+    var direct = Array.prototype.slice.call(dt.files || []).map(function (f) {
+      return { file: f, rel: f.webkitRelativePath || '' };
+    });
     if (items && items.length && items[0].webkitGetAsEntry) {
       for (var i = 0; i < items.length; i++) {
-        var en = items[i].webkitGetAsEntry(); // 必须在 drop 事件同步阶段取 entry
+        var en = null;
+        try { en = items[i].webkitGetAsEntry(); } catch (e) { en = null; } // 必须在 drop 事件同步阶段取 entry
         if (en) entries.push(en);
       }
-      if (entries.length) return flattenEntries(entries);
     }
-    return Promise.resolve(Array.prototype.slice.call(dt.files || []).map(function (f) {
-      return { file: f, rel: f.webkitRelativePath || '' };
-    }));
+    if (!entries.length) return Promise.resolve(direct);
+    return flattenEntries(entries).then(function (out) {
+      // 条目读取失败时退回 DataTransfer.files，避免把已拖入的文件静默丢掉。
+      return out.length ? out : direct;
+    });
   }
 
   /* ---------- 文件预览（Word / 文本 / 图片 / PDF） ---------- */
@@ -1446,7 +1522,7 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
     if (tab === 'files') renderFileFilters();
     if (tab === 'config') renderConfig();
     if (tab === 'users') renderUsers();
-    if (tab === 'audit') renderAudit();
+    if (tab === 'audit') renderAudit(true);
     // 移动端关闭侧边栏
     $('#sidebar').classList.remove('open');
   }
@@ -1506,13 +1582,52 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
     user_create: '新增用户', user_update: '更新用户', user_delete: '删除用户',
     catalog_update: '目录变更', catalog_reset: '恢复默认', import: '名称导入', config_update: '柜体配置',
     file_upload: '上传文件', file_delete: '删除文件', file_view: '预览文件', file_download: '下载文件',
-    backup_download: '下载备份', backup_restore: '还原备份', other: '其它' };
-  function renderAudit() {
-    api('GET', '/api/audit?limit=300').then(function (r) {
-      var body = $('#auditBody');
+    backup_download: '下载备份', backup_restore: '还原备份', backend_update: '后端升级', other: '其它' };
+  var auditOffset = 0, auditTotal = 0, auditLimit = 300, auditSeq = 0;
+  function fillAuditOptions(sel, options, allText, current) {
+    var el = $(sel);
+    if (!el) return;
+    var html = '<option value="">' + esc(allText) + '</option>';
+    (options || []).forEach(function (v) {
+      var label = sel === '#auditUser' ? v : (ACTION_NAMES[v] || v);
+      html += '<option value="' + esc(v) + '">' + esc(label) + '</option>';
+    });
+    el.innerHTML = html;
+    el.value = current || '';
+    if (el.value !== (current || '')) el.value = '';
+  }
+  function renderAudit(reset) {
+    if (reset === true) auditOffset = 0;
+    var limit = Number($('#auditLimit').value) || 300;
+    auditLimit = limit;
+    var params = ['limit=' + limit, 'offset=' + auditOffset];
+    function add(key, id) {
+      var v = ($(id).value || '').trim();
+      if (v) params.push(key + '=' + encodeURIComponent(v));
+    }
+    add('start', '#auditStart'); add('end', '#auditEnd'); add('username', '#auditUser');
+    add('action', '#auditAction'); add('ip', '#auditIp'); add('q', '#auditQ');
+    var seq = ++auditSeq;
+    var body = $('#auditBody');
+    if (body) body.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--text-3);padding:24px">加载中…</td></tr>';
+    api('GET', '/api/audit?' + params.join('&')).then(function (r) {
+      if (seq !== auditSeq) return;
+      fillAuditOptions('#auditUser', r.users || [], '全部用户', $('#auditUser').value);
+      fillAuditOptions('#auditAction', r.actions || [], '全部操作', $('#auditAction').value);
       var logs = r.logs || [];
+      auditTotal = Number(r.total != null ? r.total : logs.length);
+      var pages = Math.max(1, Math.ceil(auditTotal / limit));
+      var page = Math.min(pages, Math.floor(auditOffset / limit) + 1);
+      if (auditTotal > 0 && auditOffset >= auditTotal) { auditOffset = (pages - 1) * limit; renderAudit(false); return; }
+      var startNo = auditTotal ? auditOffset + 1 : 0;
+      var endNo = Math.min(auditOffset + logs.length, auditTotal);
+      $('#auditCount').textContent = auditTotal ? ('共 ' + auditTotal + ' 条匹配 · 当前显示第 ' + startNo + '–' + endNo + ' 条') : '共 0 条匹配';
+      $('#auditPageInfo').textContent = '第 ' + page + ' / ' + pages + ' 页';
+      $('#auditPrev').disabled = page <= 1;
+      $('#auditNext').disabled = page >= pages;
       if (!logs.length) {
-        body.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--text-3);padding:24px">暂无日志</td></tr>';
+        var filtered = ['#auditStart', '#auditEnd', '#auditUser', '#auditAction', '#auditIp', '#auditQ'].some(function (id) { return !!($(id).value || '').trim(); });
+        body.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--text-3);padding:24px">' + (filtered ? '没有符合筛选条件的操作日志' : '暂无日志') + '</td></tr>';
         return;
       }
       body.innerHTML = logs.map(function (l) {
@@ -1520,7 +1635,7 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
           '<td><span class="role-badge role-viewer">' + esc(ACTION_NAMES[l.action] || l.action) + '</span></td>' +
           '<td>' + esc(l.detail || '') + '</td><td class="mono">' + esc(l.ip || '') + '</td></tr>';
       }).join('');
-    }).catch(function (e) { toast('加载日志失败：' + e.message, 'err'); });
+    }).catch(function (e) { if (seq !== auditSeq) return; toast('加载日志失败：' + e.message, 'err'); });
   }
   $('#menuToggle').addEventListener('click', function () { $('#sidebar').classList.toggle('open'); });
   $('#resetBtn').addEventListener('click', function () {
@@ -1544,11 +1659,48 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
 
   // 上传区
   var upZone = $('#upZone'), upInput = $('#upInput'), upDirInput = $('#upDirInput');
-  upZone.addEventListener('click', function () { upInput.click(); });
-  upZone.addEventListener('dragover', function (e) { e.preventDefault(); upZone.classList.add('drag'); });
-  upZone.addEventListener('dragleave', function () { upZone.classList.remove('drag'); });
-  upZone.addEventListener('drop', function (e) {
-    e.preventDefault(); upZone.classList.remove('drag');
+  function canUploadFiles() {
+    return !!(me && (me.role === 'editor' || me.role === 'admin'));
+  }
+  function isFileDrag(e) {
+    var dt = e.dataTransfer;
+    if (!dt) return false;
+    var types = dt.types || [];
+    for (var i = 0; i < types.length; i++) if (types[i] === 'Files') return true;
+    return false;
+  }
+  upZone.addEventListener('click', function (e) {
+    // 点击空白/文字处 = 选择文件；点在按钮或隐藏 input 上交给各自的处理器，
+    // 否则一次点击会接连弹出两个选择框（“上传文件夹”因此失败）。
+    if (e.target && e.target.closest && e.target.closest('button, a, input')) return;
+    upInput.click();
+  });
+  // 隐藏 input 的程序化 click 也会冒泡到上传区，必须拦住。
+  upInput.addEventListener('click', function (e) { e.stopPropagation(); });
+  upDirInput.addEventListener('click', function (e) { e.stopPropagation(); });
+
+  // 拖拽：整个「文件管理」页签都可接收文件 / 文件夹；拖到其他页签只阻止浏览器直接打开文件。
+  var dragDepth = 0;
+  document.addEventListener('dragenter', function (e) {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    if (curTab === 'files' && canUploadFiles()) { dragDepth++; upZone.classList.add('drag'); }
+  });
+  document.addEventListener('dragover', function (e) {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = (curTab === 'files' && canUploadFiles()) ? 'copy' : 'none';
+  });
+  document.addEventListener('dragleave', function (e) {
+    if (!isFileDrag(e)) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (!dragDepth || e.relatedTarget === null) { dragDepth = 0; upZone.classList.remove('drag'); }
+  });
+  document.addEventListener('drop', function (e) {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    dragDepth = 0; upZone.classList.remove('drag');
+    if (curTab !== 'files' || !canUploadFiles()) return;
     dropToEntries(e.dataTransfer).then(function (entries) {
       if (entries.length) uploadEntries(entries);
       else toast('没有可上传的文件', 'err');
@@ -1574,27 +1726,126 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
 
   $('#nuAdd').addEventListener('click', addUser);
   var auditRefresh = $('#auditRefresh');
-  if (auditRefresh) auditRefresh.addEventListener('click', renderAudit);
+  if (auditRefresh) auditRefresh.addEventListener('click', function () { renderAudit(false); });
+  var auditFiltersEl = $('#auditFilters');
+  if (auditFiltersEl) auditFiltersEl.addEventListener('submit', function (e) { e.preventDefault(); renderAudit(true); });
+  var auditResetEl = $('#auditReset');
+  if (auditResetEl) auditResetEl.addEventListener('click', function () {
+    ['#auditStart', '#auditEnd', '#auditUser', '#auditAction', '#auditIp', '#auditQ'].forEach(function (id) { $(id).value = ''; });
+    $('#auditLimit').value = '300';
+    renderAudit(true);
+  });
+  var auditPrevEl = $('#auditPrev');
+  if (auditPrevEl) auditPrevEl.addEventListener('click', function () { if (auditOffset > 0) { auditOffset = Math.max(0, auditOffset - auditLimit); renderAudit(false); } });
+  var auditNextEl = $('#auditNext');
+  if (auditNextEl) auditNextEl.addEventListener('click', function () { if (auditOffset + auditLimit < auditTotal) { auditOffset += auditLimit; renderAudit(false); } });
+  var auditLimitEl = $('#auditLimit');
+  if (auditLimitEl) auditLimitEl.addEventListener('change', function () { renderAudit(true); });
+  ['#auditStart', '#auditEnd', '#auditUser', '#auditAction'].forEach(function (id) {
+    var el = $(id);
+    if (el) el.addEventListener('change', function () { renderAudit(true); });
+  });
   /* ---------- 备份 / 还原 ---------- */
+  var backupJobId = '', backupState = '', backupUrl = '', backupFileName = '', backupPollTimer = null, backupAutoDownloaded = false;
+  var backupBtnIdleHtml = $('#backupDownBtn') ? $('#backupDownBtn').innerHTML : '创建备份并下载（zip）';
+  function fmtBackupSize(n) {
+    n = Number(n) || 0;
+    return n >= 1073741824 ? (n / 1073741824).toFixed(2) + ' GB' : (n / 1048576).toFixed(1) + ' MB';
+  }
+  function stopBackupPoll() { if (backupPollTimer) { clearTimeout(backupPollTimer); backupPollTimer = null; } }
+  function triggerBackupDownload() {
+    if (!backupUrl) return;
+    var a = document.createElement('a');
+    a.href = backupUrl;
+    a.download = backupFileName || 'taizhang-backup.zip';
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+  function renderBackupJob(j) {
+    backupState = j.state || '';
+    backupUrl = j.downloadUrl || '';
+    backupFileName = j.fileName || '';
+    var box = $('#backupProgress'); if (box) box.hidden = false;
+    var bar = $('#backupBar'), pct = $('#backupPercent'), stage = $('#backupStage'), detail = $('#backupDetail');
+    var done = $('#backupDoneActions'), saved = $('#backupSavedInfo'), btn = $('#backupDownBtn');
+    var percent = j.state === 'done' ? 100 : Math.max(0, Math.min(100, Number(j.percent) || 0));
+    if (bar) bar.style.width = percent + '%';
+    if (pct) pct.textContent = percent + '%';
+    if (stage) stage.textContent = j.stage || (j.state === 'done' ? '备份已就绪' : '正在备份…');
+    var parts = [];
+    if (j.totalBytes > 0) parts.push('已处理 ' + fmtBackupSize(j.processedBytes) + ' / ' + fmtBackupSize(j.totalBytes));
+    if (j.totalFiles > 0) parts.push('文件 ' + (j.doneFiles || 0) + ' / ' + j.totalFiles);
+    if (j.elapsedSeconds != null) parts.push('已用时 ' + Number(j.elapsedSeconds).toFixed(1) + ' 秒');
+    if (j.state === 'running' && j.currentFile) parts.push('当前：' + j.currentFile);
+    if (j.state === 'done') parts.push('完成，备份大小 ' + fmtBackupSize(j.size) + '，用时 ' + Number(j.elapsedSeconds || 0).toFixed(1) + ' 秒');
+    if (j.state === 'failed') parts.push(j.error || '备份失败');
+    if (detail) detail.textContent = parts.join(' · ');
+    if (j.state === 'done') {
+      if (btn) { btn.disabled = false; btn.innerHTML = backupBtnIdleHtml; }
+      if (done) done.hidden = false;
+      if (saved) saved.textContent = '文件名：' + (j.fileName || 'taizhang-backup.zip') + '（服务器 data\\backups 保留最近 3 份）';
+      if (!backupAutoDownloaded && backupUrl) {
+        backupAutoDownloaded = true;
+        triggerBackupDownload();
+        toast('备份已生成，开始下载');
+      }
+    } else if (j.state === 'failed') {
+      if (btn) { btn.disabled = false; btn.innerHTML = backupBtnIdleHtml; }
+      if (done) done.hidden = true;
+    } else {
+      if (btn) { btn.disabled = true; btn.textContent = '正在打包… ' + percent + '%'; }
+      if (done) done.hidden = true;
+    }
+  }
+  function pollBackup() {
+    if (!backupJobId) return;
+    api('GET', '/api/backup/jobs/' + encodeURIComponent(backupJobId)).then(function (j) {
+      if (j.id !== backupJobId) return;
+      renderBackupJob(j);
+      if (j.state === 'running' || j.state === 'queued') backupPollTimer = setTimeout(pollBackup, 500);
+    }).catch(function (e) {
+      if (/不存在|重启/.test(e.message || '')) {
+        backupState = '';
+        var btn = $('#backupDownBtn'); if (btn) { btn.disabled = false; btn.innerHTML = backupBtnIdleHtml; }
+        var stage = $('#backupStage'); if (stage) stage.textContent = '备份任务已失效';
+        var detail = $('#backupDetail'); if (detail) detail.textContent = e.message;
+        return;
+      }
+      backupPollTimer = setTimeout(pollBackup, 1200);
+    });
+  }
   function downloadBackup() {
-    fetch('/api/backup', { headers: { 'Authorization': 'Bearer ' + token } }).then(function (res) {
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      return res.blob();
-    }).then(function (blob) {
-      var a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = 'taizhang-backup.zip';
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(function () { URL.revokeObjectURL(a.href); }, 3000);
-      toast('备份已下载');
-    }).catch(function (e) { toast('备份失败：' + e.message, 'err'); });
+    if (backupState === 'running' || backupState === 'queued') return;
+    stopBackupPoll();
+    backupState = 'queued'; backupAutoDownloaded = false; backupJobId = ''; backupUrl = ''; backupFileName = '';
+    var btn = $('#backupDownBtn'); if (btn) { btn.disabled = true; btn.textContent = '正在准备备份任务…'; }
+    $('#backupMsg').textContent = '';
+    $('#backupProgress').hidden = false;
+    $('#backupDoneActions').hidden = true;
+    $('#backupBar').style.width = '0%';
+    $('#backupPercent').textContent = '0%';
+    $('#backupStage').textContent = '正在准备备份任务…';
+    $('#backupDetail').textContent = '已向服务器提交备份任务，等待响应…';
+    api('POST', '/api/backup/jobs').then(function (j) {
+      backupJobId = j.id;
+      backupState = j.state;
+      renderBackupJob(j);
+      if (j.state === 'running' || j.state === 'queued') backupPollTimer = setTimeout(pollBackup, 400);
+    }).catch(function (e) {
+      backupState = '';
+      if (btn) { btn.disabled = false; btn.innerHTML = backupBtnIdleHtml; }
+      $('#backupProgress').hidden = true;
+      $('#backupMsg').textContent = '创建备份失败：' + e.message;
+      toast('创建备份失败', 'err');
+    });
   }
   function restoreBackup(file) {
     var msg = $('#backupMsg');
     msg.textContent = '';
     var btn = $('#backupUpBtn');
+    var btnHtml = btn.innerHTML;
     btn.disabled = true; btn.textContent = '上传中…';
-    var done = function () { btn.disabled = false; btn.innerHTML = '选择备份文件还原'; };
+    msg.textContent = '正在上传备份文件，请勿关闭页面…';
+    var done = function () { btn.disabled = false; btn.innerHTML = btnHtml; };
     // 直接上传 zip（不再把文件转成 base64）：几百 MB 的备份也能还原
     var xhr = new XMLHttpRequest();
     xhr.open('POST', '/api/backup/restore-upload');
@@ -1602,8 +1853,14 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
     if (token) xhr.setRequestHeader('Authorization', 'Bearer ' + token);
     xhr.upload.onprogress = function (e) {
       if (e.lengthComputable) {
-        btn.textContent = '上传中 ' + Math.min(99, Math.round(e.loaded / e.total * 100)) + '%';
+        var p = Math.min(99, Math.round(e.loaded / e.total * 100));
+        btn.textContent = '上传中 ' + p + '%';
+        msg.textContent = '正在上传备份文件… ' + p + '%（请勿关闭页面）';
       }
+    };
+    xhr.upload.onload = function () {
+      btn.textContent = '服务器校验还原中…';
+      msg.textContent = '上传完成，服务器正在校验备份并还原数据，数据量大时需要一些时间，请勿关闭页面…';
     };
     xhr.onload = function () {
       done();
@@ -1622,6 +1879,7 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
       }
       catalog = data.cabinets;
       toast('还原成功');
+      msg.textContent = '还原成功：已按备份内容恢复目录、附件与用户。';
       renderDir();
       if (curTab === 'files') renderFileFilters();
     };
@@ -1633,6 +1891,7 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
     xhr.send(file);
   }
   $('#backupDownBtn').addEventListener('click', downloadBackup);
+  $('#backupSaveBtn').addEventListener('click', triggerBackupDownload);
   $('#backupUpBtn').addEventListener('click', function () { $('#backupFile').click(); });
   $('#backupFile').addEventListener('change', function () {
     if (this.files && this.files[0]) restoreBackup(this.files[0]);

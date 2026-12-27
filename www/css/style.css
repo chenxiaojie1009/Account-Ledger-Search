@@ -247,7 +247,9 @@ mark { background:#ffedb4; color:#694400; border-radius:3px; }
 .file-btn .ic { width:17px; }
 .readonly-tag { color:var(--text-3); background:transparent; padding:0 4px; font-size:13px; cursor:default; }
 .empty { justify-content:center; padding:24px 8px; }
-.viewer-card { width:min(1190px,100%); height:100%; }
+/* 文件查看画面整体按 0.8 比例缩小：zoom 缩放内部元素，而百分比宽高在 zoom 下不会自动缩小，
+   所以宽、高同步按 80% 写，让整个弹窗与文件画面宽高都变成原来的 0.8。调整比例时三处数值一起改。 */
+.viewer-card { width:min(1190px,80%); height:80%; zoom:.8; }
 .viewer-title { min-width:0; }
 .viewer-title .modal-title { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:18px; }
 .wm-note { color:var(--text-3); font-size:13px; margin-top:3px; }
