@@ -328,6 +328,8 @@ def _extract_docx_text(data: bytes) -> str:
         name = next((n for n in z.namelist() if n.lower() == "word/document.xml"), None)
         if not name:
             raise ValueError("不是 Word 文档（缺少 word/document.xml）")
+        if z.getinfo(name).file_size > 16 * 1024 * 1024:
+            raise ValueError("文档内容过大")
         xml = z.read(name).decode("utf-8", "ignore")
     xml = re.sub(r"</w:p>", "\n", xml)
     xml = re.sub(r"<w:br[^>]*/>", "\n", xml)
@@ -350,10 +352,10 @@ def _extract_docx_text(data: bytes) -> str:
 @router.get("/{file_id}/text")
 def preview_text(request: Request, file_id: int, ticket: str = Query(default=""),
                  db: Session = Depends(get_db)):
-    """在线预览用的「文字版」抽取。
+    """在线预览用的「文字版」抽取（按真实格式分别处理 Word / Excel / PPT / 文本）。
 
-    浏览器无法直接渲染 Word（.doc / .docx），这里统一抽出正文文字，供后台
-    「文件管理」与三维前端弹窗显示；图片 / PDF 仍走 /preview 的水印图。
+    图片 / PDF 仍走 /preview 的水印图；后台管理页与三维前端弹窗会优先使用
+    客户端组件渲染表格/文档，本接口作为统一文字版兜底与旧版 .doc 解析。
     """
     resolved, err_resp = _resolve_file(db, ticket)
     if err_resp:
@@ -369,21 +371,43 @@ def preview_text(request: Request, file_id: int, ticket: str = Query(default="")
     kind = office_text.sniff(data)
     ext = Path(f.original_name).suffix.lower()
     note = ""
-    if kind == "doc":
-        try:
-            text = office_text.extract_doc_text(data)
-        except Exception as e:
-            return {"ok": False, "error": "该 .doc 文件无法解析（可能已加密或格式损坏）：%s" % (e,)}
-        out_kind = "doc"
-        note = "旧版 .doc 在线预览为纯文字内容，排版与图片请下载查看"
-    elif kind == "docx":
+    if kind == "docx":
         try:
             text = _extract_docx_text(data)
         except Exception as e:
             return {"ok": False, "error": "该 Word 文件无法解析（可能已加密或格式损坏）：%s" % (e,)}
         out_kind = "docx"
         note = "Word 在线预览为纯文字内容，排版与图片请下载查看"
-    elif ext in (".txt", ".md", ".csv", ".json", ".log") or (f.mime or "").startswith("text/"):
+    elif kind == "xlsx":
+        try:
+            text = office_text.extract_xlsx_text(data)
+        except Exception as e:
+            return {"ok": False, "error": "该 Excel 文件无法解析（可能已加密或格式损坏）：%s" % (e,)}
+        out_kind = "xlsx"
+        note = "Excel 文字预览最多显示前 5 张工作表、每张前 500 行"
+    elif kind == "pptx":
+        try:
+            text = office_text.extract_pptx_text(data)
+        except Exception as e:
+            return {"ok": False, "error": "该 PPT 文件无法解析（可能已加密或格式损坏）：%s" % (e,)}
+        out_kind = "pptx"
+        note = "PPT 在线预览仅显示每页文字内容（最多前 100 页），版式与图片请下载查看"
+    elif kind == "doc":
+        try:
+            text = office_text.extract_doc_text(data)
+        except Exception as e:
+            return {"ok": False, "error": "该 .doc 文件无法解析（可能已加密或格式损坏）：%s" % (e,)}
+        out_kind = "doc"
+        note = "旧版 .doc 在线预览为纯文字内容，排版与图片请下载查看"
+    elif kind == "xls":
+        return {"ok": False, "error": "旧版 .xls 文件暂不支持在线文字预览，请下载查看，或用 Office 另存为 .xlsx 后重新上传"}
+    elif kind == "ppt":
+        return {"ok": False, "error": "旧版 .ppt 文件暂不支持在线预览，请下载查看，或用 Office 另存为 .pptx 后重新上传"}
+    elif kind == "pdf":
+        return {"ok": False, "error": "PDF 请使用图片水印预览"}
+    elif kind == "zip":
+        return {"ok": False, "error": "该 ZIP 压缩包暂不支持在线预览，请下载查看"}
+    elif ext in (".txt", ".md", ".csv", ".tsv", ".json", ".log", ".ini", ".yaml", ".yml", ".sql") or (f.mime or "").startswith("text/"):
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError:

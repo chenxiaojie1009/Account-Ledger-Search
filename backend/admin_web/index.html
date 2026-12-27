@@ -526,6 +526,21 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
 .file-modal-body .fnote { margin-top: 12px; font-size: 12px; color: var(--text-3); background: var(--fill); border-radius: 8px; padding: 8px 10px; }
 .file-modal-body img { display: block; max-width: 100%; margin: 0 auto; border-radius: 8px; }
 .file-modal-body .fw-loading { color: var(--text-3); padding: 20px 0; text-align: center; }
+.file-modal-body .fw-sheet { margin-bottom: 18px; }
+.file-modal-body .fw-sheet:last-child { margin-bottom: 0; }
+.file-modal-body .fw-sheet-name { font-weight: 700; color: var(--accent-deep); padding: 4px 0 8px; }
+.file-modal-body .fw-scroll { overflow: auto; max-height: 44vh; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.file-modal-body .fw-table { border-collapse: collapse; width: 100%; font-size: 13px; white-space: nowrap; }
+.file-modal-body .fw-table th, .file-modal-body .fw-table td { border: 1px solid var(--line-soft); padding: 6px 10px; text-align: left; vertical-align: top; }
+.file-modal-body .fw-table tr:first-child th { background: var(--fill); position: sticky; top: 0; z-index: 1; }
+.file-modal-body .fw-word { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; line-height: 1.8; overflow-wrap: anywhere; }
+.file-modal-body .fw-word table { border-collapse: collapse; width: 100%; }
+.file-modal-body .fw-word td, .file-modal-body .fw-word th { border: 1px solid var(--line); padding: 6px 10px; }
+.file-modal-body .fw-word img { max-width: 100%; height: auto; }
+.file-modal-body .fw-ppt-slide { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 14px 18px; margin-bottom: 12px; }
+.file-modal-body .fw-ppt-title { font-weight: 700; color: var(--accent-deep); margin-bottom: 6px; }
+.file-modal-body .fw-ppt-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.file-modal-body .fw-msg { padding: 20px 16px; text-align: center; color: var(--text-2); background: #fff; border: 1px solid var(--line); border-radius: 10px; line-height: 1.9; }
 </style>
 </head>
 <body>
@@ -872,6 +887,9 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
   </div>
 </div>
 
+<script src="/js/lib/xlsx.full.min.js"></script>
+<script src="/js/lib/mammoth.browser.min.js"></script>
+<script src="/js/lib/jszip.min.js"></script>
 <script>
 (function () {
   'use strict';
@@ -941,12 +959,12 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
   function fileKind(f) {
     var m = (f.mime || '').toLowerCase();
     var ext = (f.originalName || '').split('.').pop().toLowerCase();
-    if (m.indexOf('image/') === 0) return 'img';
+    if (['png','jpg','jpeg','gif','webp','bmp'].indexOf(ext) >= 0 || (m.indexOf('image/') === 0 && m !== 'image/svg+xml')) return 'img';
     if (m === 'application/pdf' || ext === 'pdf') return 'pdf';
-    if (m.indexOf('spreadsheet') >= 0 || ['xlsx','xls','xlsm','xlsb'].indexOf(ext) >= 0) return 'xls';
-    if (ext === 'docx' || ext === 'doc' || m.indexOf('word') >= 0) return 'doc';
-    if (['pptx','ppt','pptm'].indexOf(ext) >= 0 || m.indexOf('presentation') >= 0) return 'ppt';
-    if (['txt','md','json','csv','log'].indexOf(ext) >= 0 || m.indexOf('text/') === 0) return 'txt';
+    if (['xlsx','xlsm','xlsb','xls','xltx','xltm','xlt'].indexOf(ext) >= 0 || m.indexOf('spreadsheet') >= 0 || m === 'application/vnd.ms-excel') return 'xls';
+    if (['docx','docm','dotx','dotm','doc','dot'].indexOf(ext) >= 0 || m.indexOf('word') >= 0 || m === 'application/msword') return 'doc';
+    if (['pptx','pptm','potx','potm','ppsx','ppsm','ppt','pot','pps'].indexOf(ext) >= 0 || m.indexOf('presentation') >= 0 || m === 'application/vnd.ms-powerpoint') return 'ppt';
+    if (['txt','md','csv','tsv','json','log','ini','yaml','yml','sql'].indexOf(ext) >= 0 || m.indexOf('text/') === 0) return 'txt';
     return 'other';
   }
 
@@ -1406,8 +1424,111 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
     if (m) m.classList.remove('show');
   }
 
+  function previewFail(body, msg) {
+    body.innerHTML = '<div class="fw-msg"><div style="color:var(--danger)">' + esc(msg) + '</div>' +
+      '<div style="margin-top:6px;color:var(--text-3)">可点击下方“下载查看”使用本机 Office / WPS 打开原文件。</div></div>';
+  }
+  function fetchPreviewBuffer(f) {
+    return fetch(f.previewUrl || f.url || '').then(function (r) {
+      if (!r.ok) throw new Error('文件读取失败（HTTP ' + r.status + '）');
+      return r.arrayBuffer();
+    });
+  }
+  function renderAdminExcel(f, body) {
+    body.innerHTML = '<div class="fw-loading">正在解析 Excel…</div>';
+    if (typeof XLSX === 'undefined') { renderBackendText(f, body); return; }
+    fetchPreviewBuffer(f).then(function (buf) {
+      var wb;
+      try { wb = XLSX.read(new Uint8Array(buf), { type: 'array' }); }
+      catch (e) { throw new Error('该 Excel 文件无法解析（可能已加密、格式损坏或为不支持的旧格式）'); }
+      var html = '';
+      wb.SheetNames.slice(0, 5).forEach(function (name, idx) {
+        var ws = wb.Sheets[name];
+        if (!ws) return;
+        var rows = [];
+        try { rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false }); } catch (e) { rows = []; }
+        var maxRows = Math.min(rows.length, 500), maxCols = 0;
+        rows.slice(0, maxRows).forEach(function (row) { if (row && row.length > maxCols) maxCols = Math.min(row.length, 80); });
+        if (!maxCols) return;
+        html += '<div class="fw-sheet"><div class="fw-sheet-name">工作表' + (idx + 1) + '：' + esc(name) + '</div><div class="fw-scroll"><table class="fw-table">';
+        for (var ri = 0; ri < maxRows; ri++) {
+          var row = rows[ri] || [];
+          html += '<tr>';
+          for (var ci = 0; ci < maxCols; ci++) {
+            var cell = row[ci] == null ? '' : String(row[ci]);
+            html += ri === 0 ? '<th>' + esc(cell) + '</th>' : '<td>' + esc(cell) + '</td>';
+          }
+          html += '</tr>';
+        }
+        html += '</table></div>';
+        if (rows.length > maxRows) html += '<div class="fnote">该工作表共 ' + rows.length + ' 行，仅显示前 ' + maxRows + ' 行；完整内容请下载查看。</div>';
+        html += '</div>';
+      });
+      if (!html) throw new Error('Excel 中没有可显示的内容');
+      if (wb.SheetNames.length > 5) html += '<div class="fnote">工作簿共 ' + wb.SheetNames.length + ' 张工作表，仅显示前 5 张；完整内容请下载查看。</div>';
+      body.innerHTML = html;
+    }).catch(function (e) { previewFail(body, e.message || 'Excel 解析失败'); });
+  }
+  function renderAdminWord(f, body) {
+    body.innerHTML = '<div class="fw-loading">正在解析 Word…</div>';
+    if (typeof mammoth === 'undefined') { renderBackendText(f, body); return; }
+    fetchPreviewBuffer(f).then(function (buf) {
+      return mammoth.convertToHtml({ arrayBuffer: buf }).then(function (result) {
+        if (!result.value) throw new Error('Word 文档为空或没有可显示的内容');
+        body.innerHTML = '<div class="fw-word">' + result.value + '</div>' +
+          '<div class="fnote">Word 在线预览保留常见排版与内嵌图片，复杂版式/文本框/批注可能显示不完整，请以原文件为准。</div>';
+      });
+    }).catch(function (e) {
+      previewFail(body, '该 Word 文件无法解析（可能已加密或格式损坏）：' + (e.message || e));
+    });
+  }
+  function renderAdminPpt(f, body) {
+    body.innerHTML = '<div class="fw-loading">正在解析 PPT…</div>';
+    if (typeof JSZip === 'undefined') { renderBackendText(f, body); return; }
+    fetchPreviewBuffer(f).then(function (buf) {
+      return JSZip.loadAsync(buf).then(function (zip) {
+        var slideFiles = Object.keys(zip.files).filter(function (n) {
+          return /^ppt\/slides\/slide\d+\.xml$/.test(n);
+        }).sort(function (a, b) {
+          return parseInt(a.match(/slide(\d+)/)[1], 10) - parseInt(b.match(/slide(\d+)/)[1], 10);
+        });
+        if (!slideFiles.length) throw new Error('PPT 中没有可预览的幻灯片');
+        var chain = Promise.resolve(), html = '', idx = 0;
+        slideFiles.slice(0, 100).forEach(function (name) {
+          chain = chain.then(function () {
+            return zip.file(name).async('string').then(function (xml) {
+              var doc = new DOMParser().parseFromString(xml, 'text/xml');
+              var texts = Array.prototype.map.call(doc.getElementsByTagName('a:t'), function (t) { return t.textContent; });
+              idx++;
+              html += '<div class="fw-ppt-slide"><div class="fw-ppt-title">第 ' + idx + ' 页</div>' +
+                '<div class="fw-ppt-text">' + esc(texts.join(' ') || '（本页无文字）') + '</div></div>';
+            });
+          });
+        });
+        return chain.then(function () {
+          body.innerHTML = html + (slideFiles.length > 100 ? '<div class="fnote">共 ' + slideFiles.length + ' 页，仅显示前 100 页；完整内容请下载查看。</div>' : '') +
+            '<div class="fnote">PPT 在线预览仅显示每页文字内容；版式、图片与动画请下载查看。</div>';
+        });
+      });
+    }).catch(function (e) {
+      previewFail(body, '该 PPT 文件无法解析（可能已加密或格式损坏）：' + (e.message || e));
+    });
+  }
+  function renderBackendText(f, body) {
+    var url = f.textUrl || (f.url || '').replace('/download', '/text').replace(/[?&]name=[^&]*/, '');
+    body.innerHTML = '<div class="fw-loading">正在读取内容…</div>';
+    fetch(url).then(function (r) { return r.json(); }).then(function (res) {
+      if (!res || res.ok === false) throw new Error((res && res.error) || '无法预览该文件');
+      body.innerHTML = '<pre>' + esc(res.text || '') + '</pre>' +
+        (res.note ? '<div class="fnote">' + esc(res.note) + (res.truncated ? '（内容较长，仅显示前 30 万字）' : '') + '</div>' : '');
+    }).catch(function (e) {
+      previewFail(body, e.message || '无法预览该文件');
+    });
+  }
   function openFilePreview(f) {
     var kind = fileKind(f);
+    var mime = (f.mime || '').toLowerCase();
+    var ext = (f.originalName || '').split('.').pop().toLowerCase();
     var body = $('#fileModalBody');
     var dl = $('#fileModalDownload');
     $('#fileModalTitle').textContent = f.originalName || '文件预览';
@@ -1439,15 +1560,22 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
       return;
     }
 
-    // Word（.doc / .docx）与纯文本：由后端抽取文字（浏览器无法直接渲染 .doc）
-    var url = f.textUrl || (f.url || '').replace('/download', '/text').replace(/[?&]name=[^&]*/, '');
-    fetch(url).then(function (r) { return r.json(); }).then(function (res) {
-      if (!res || res.ok === false) throw new Error((res && res.error) || '无法预览该文件');
-      body.innerHTML = '<pre>' + esc(res.text || '') + '</pre>' +
-        (res.note ? '<div class="fnote">' + esc(res.note) + (res.truncated ? '（内容较长，仅显示前 30 万字）' : '') + '</div>' : '');
-    }).catch(function (e) {
-      body.innerHTML = '<div class="fw-loading" style="color:var(--danger)">' + esc(e.message || e) + '，请点“下载查看”</div>';
-    });
+    if (kind === 'xls') { renderAdminExcel(f, body); return; }
+    if (kind === 'doc') {
+      var legacyWord = ['doc', 'dot'].indexOf(ext) >= 0 || (ext !== 'docx' && ext !== 'docm' && mime === 'application/msword');
+      if (legacyWord) renderBackendText(f, body);
+      else renderAdminWord(f, body);
+      return;
+    }
+    if (kind === 'ppt') {
+      var legacyPpt = ['ppt', 'pot', 'pps'].indexOf(ext) >= 0 || (ext !== 'pptx' && ext !== 'pptm' && mime === 'application/vnd.ms-powerpoint');
+      if (legacyPpt) {
+        body.innerHTML = '<div class="fw-msg"><div>旧版 .ppt 文件暂不支持在线预览，请点击下方“下载查看”使用本机 Office / WPS 打开（可另存为 .pptx 后重新上传）。</div></div>';
+      } else renderAdminPpt(f, body);
+      return;
+    }
+    if (kind === 'txt') { renderBackendText(f, body); return; }
+    body.innerHTML = '<div class="fw-msg"><div>该格式暂不支持在线预览，请点击下方“下载查看”使用本机程序打开。</div></div>';
   }
 
   /* ---------- 用户管理 ---------- */

@@ -13,7 +13,12 @@
   · 文本框、页眉页脚、脚注不在主文档流里，可能缺失；
   · 加密文档无法解析。
 """
+import html as _html
+import io
+import posixpath
+import re
 import struct
+import zipfile
 
 CFB_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 ZIP_MAGIC = b"PK\x03\x04"
@@ -165,16 +170,237 @@ class _Cfb:
 
 
 def sniff(data):
-    """按文件头识别真实格式：'docx'(ZIP/OOXML) / 'doc'(OLE) / 'pdf' / 'other'。"""
+    """按文件头与 ZIP/OLE 内部结构识别真实格式。
+
+    返回：'docx' / 'xlsx' / 'pptx'（OOXML）、'doc' / 'xls' / 'ppt'（旧版 OLE）、
+    'zip'（其它 ZIP）、'pdf'、'other'。不能只凭 PK 文件头就认定是 docx，
+    否则 .xlsx/.pptx 会被错送到 Word 解析器并报“缺少 word/document.xml”。
+    """
     if not data:
         return "empty"
     if data[:4] == ZIP_MAGIC:
-        return "docx"
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                names = {n.replace("\\", "/").lower() for n in z.namelist()}
+            if "word/document.xml" in names:
+                return "docx"
+            if "xl/workbook.xml" in names:
+                return "xlsx"
+            if "ppt/presentation.xml" in names:
+                return "pptx"
+        except Exception:
+            pass
+        return "zip"
     if data[:8] == CFB_MAGIC:
-        return "doc"
+        try:
+            cfb = _Cfb(data)
+            if cfb.stream("WordDocument"):
+                return "doc"
+            if cfb.stream("Workbook") or cfb.stream("Book"):
+                return "xls"
+            if cfb.stream("PowerPoint Document"):
+                return "ppt"
+        except Exception:
+            pass
+        return "ole"
     if data[:5] == b"%PDF-":
         return "pdf"
     return "other"
+
+
+# ---------------- OOXML（xlsx / pptx）文字抽取 ----------------
+_ZIP_MEMBER_LIMIT = 32 * 1024 * 1024
+
+
+def _read_member(z, name, limit=_ZIP_MEMBER_LIMIT):
+    info = z.getinfo(name)
+    if info.file_size > limit:
+        raise ValueError("文档内容过大")
+    return z.read(info)
+
+
+def _attr(tag_text, name):
+    m = re.search(r'\b' + re.escape(name) + r'\s*=\s*"([^"]*)"', tag_text)
+    return _html.unescape(m.group(1)) if m else ""
+
+
+def _xml_texts(xml, tag):
+    """取 XML 中某个简单标签（可带命名空间前缀）的全部文本并反转义。"""
+    out = []
+    for m in re.finditer(r'<(?:[A-Za-z0-9_]+:)?' + tag + r'\b[^>]*>(.*?)</(?:[A-Za-z0-9_]+:)?' + tag + r'>', xml, re.S):
+        out.append(_html.unescape(re.sub(r"<[^>]+>", "", m.group(1))))
+    return out
+
+
+def extract_xlsx_text(data, max_chars=MAX_TEXT_CHARS, max_sheets=5, max_rows=500):
+    """从 .xlsx/.xlsm（OOXML）抽取前 N 张工作表、每表前 M 行文字（制表符分隔）。"""
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        names = set(z.namelist())
+        shared = []
+        if "xl/sharedStrings.xml" in names:
+            try:
+                sx = _read_member(z, "xl/sharedStrings.xml").decode("utf-8", "ignore")
+                for si in re.findall(r"<si\b[^>]*>(.*?)</si>", sx, re.S):
+                    parts = re.findall(r"<t\b[^>]*>(.*?)</t>", si, re.S)
+                    shared.append(_html.unescape("".join(parts)))
+            except Exception:
+                shared = []
+        sheets = []  # [(name, zip_path)]
+        rels = {}
+        if "xl/_rels/workbook.xml.rels" in names:
+            try:
+                rx = _read_member(z, "xl/_rels/workbook.xml.rels").decode("utf-8", "ignore")
+                for m in re.finditer(r"<Relationship\b[^>]*/?>", rx):
+                    rid = _attr(m.group(0), "Id")
+                    target = _attr(m.group(0), "Target")
+                    if rid and target:
+                        rels[rid] = target
+            except Exception:
+                rels = {}
+        if "xl/workbook.xml" in names:
+            try:
+                wx = _read_member(z, "xl/workbook.xml").decode("utf-8", "ignore")
+                for m in re.finditer(r"<sheet\b[^>]*/?>", wx):
+                    tag = m.group(0)
+                    title = _attr(tag, "name") or ("工作表%d" % (len(sheets) + 1))
+                    rid = ""
+                    rm = re.search(r'\br:id\s*=\s*"([^"]*)"', tag)
+                    if rm:
+                        rid = _html.unescape(rm.group(1))
+                    target = rels.get(rid, "")
+                    if target:
+                        if target.startswith("/"):
+                            path = target.lstrip("/")
+                        else:
+                            path = posixpath.normpath(posixpath.join("xl", target))
+                    else:
+                        path = ""
+                    if path in names:
+                        sheets.append((title, path))
+            except Exception:
+                sheets = []
+        if not sheets:
+            # 兜底：按文件名收集 sheetN.xml
+            cand = []
+            for n in names:
+                m = re.match(r"xl/worksheets/sheet(\d+)\.xml$", n)
+                if m:
+                    cand.append((int(m.group(1)), n))
+            for i, (_, n) in enumerate(sorted(cand), 1):
+                sheets.append(("工作表%d" % i, n))
+        if not sheets:
+            raise ValueError("不是有效的 Excel 工作簿（缺少工作表）")
+        lines = []
+        total = 0
+        for idx, (title, path) in enumerate(sheets[:max_sheets]):
+            try:
+                xml = _read_member(z, path).decode("utf-8", "ignore")
+            except Exception:
+                continue
+            lines.append("工作表%d：%s" % (idx + 1, title))
+            rows_done = 0
+            for rm in re.finditer(r"<row\b[^>]*>(.*?)</row>", xml, re.S):
+                if rows_done >= max_rows:
+                    break
+                cells = []
+                for cm in re.finditer(r"<c\b([^>]*?)(?:/>|>(.*?)</c>)", rm.group(1), re.S):
+                    attrs = cm.group(1) or ""
+                    inner = cm.group(2) or ""
+                    ctype = _attr("<c " + attrs + ">", "t")
+                    val = ""
+                    if ctype == "inlineStr":
+                        val = _html.unescape("".join(re.findall(r"<t\b[^>]*>(.*?)</t>", inner, re.S)))
+                    else:
+                        vm = re.search(r"<v\b[^>]*>(.*?)</v>", inner, re.S)
+                        raw = _html.unescape(vm.group(1)) if vm else ""
+                        if ctype == "s":
+                            try:
+                                val = shared[int(raw)]
+                            except Exception:
+                                val = ""
+                        elif ctype == "b":
+                            val = "TRUE" if raw == "1" else ("FALSE" if raw else "")
+                        else:
+                            val = raw
+                    cells.append(val.replace("\t", " ").replace("\r", " ").replace("\n", " "))
+                if cells:
+                    line = "\t".join(cells).rstrip()
+                    if line.strip():
+                        lines.append(line)
+                        total += len(line) + 1
+                        rows_done += 1
+                if total > max_chars:
+                    break
+            if len(sheets) > max_sheets:
+                continue
+            lines.append("")
+            if total > max_chars:
+                break
+        text = "\n".join(lines).strip()
+        if not text:
+            raise ValueError("Excel 工作表中没有可显示的文字")
+        if len(sheets) > max_sheets:
+            text += "\n（仅显示前 %d 张工作表）" % max_sheets
+        return text[:max_chars]
+
+
+def extract_pptx_text(data, max_chars=MAX_TEXT_CHARS, max_slides=100):
+    """从 .pptx/.pptm（OOXML）按页抽取文字（仅文字内容，不含版式与图片）。"""
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        names = set(z.namelist())
+        slides = []
+        # 优先按 presentation.xml 的页序与关系文件解析；失败则按 slideN 数字排序
+        if "ppt/presentation.xml" in names and "ppt/_rels/presentation.xml.rels" in names:
+            try:
+                px = _read_member(z, "ppt/presentation.xml").decode("utf-8", "ignore")
+                rx = _read_member(z, "ppt/_rels/presentation.xml.rels").decode("utf-8", "ignore")
+                rels = {}
+                for m in re.finditer(r"<Relationship\b[^>]*/?>", rx):
+                    rid = _attr(m.group(0), "Id")
+                    target = _attr(m.group(0), "Target")
+                    if rid and target:
+                        rels[rid] = target
+                for m in re.finditer(r"<p:sldId\b[^>]*/?>", px):
+                    rm = re.search(r'\br:id\s*=\s*"([^"]*)"', m.group(0))
+                    if not rm:
+                        continue
+                    target = rels.get(rm.group(1), "")
+                    if not target:
+                        continue
+                    path = target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join("ppt", target))
+                    if path in names:
+                        slides.append(path)
+            except Exception:
+                slides = []
+        if not slides:
+            cand = []
+            for n in names:
+                m = re.match(r"ppt/slides/slide(\d+)\.xml$", n)
+                if m:
+                    cand.append((int(m.group(1)), n))
+            slides = [n for _, n in sorted(cand)]
+        if not slides:
+            raise ValueError("不是有效的 PowerPoint 文稿（缺少幻灯片）")
+        lines = []
+        total = 0
+        for idx, path in enumerate(slides[:max_slides], 1):
+            try:
+                xml = _read_member(z, path, 16 * 1024 * 1024).decode("utf-8", "ignore")
+            except Exception:
+                continue
+            texts = [t.strip() for t in _xml_texts(xml, "t") if t.strip()]
+            lines.append("第 %d 页" % idx)
+            lines.append(" ".join(texts) if texts else "（本页无文字）")
+            lines.append("")
+            total += sum(len(t) for t in texts) + 16
+            if total > max_chars:
+                break
+        if len(lines) <= 1:
+            raise ValueError("PPT 中没有可显示的文字")
+        text = "\n".join(lines).strip()
+        if len(slides) > max_slides:
+            text += "\n（仅显示前 %d 页）" % max_slides
+        return text[:max_chars]
 
 
 def _decode_ansi(raw):
