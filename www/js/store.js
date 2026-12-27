@@ -278,9 +278,10 @@
     await request('DELETE', '/api/users/' + id);
   }
 
-  function roleOrder(r) { return { viewer: 1, editor: 2, admin: 3 }[r] || 0; }
-  function canEdit() { return !!user && roleOrder(user.role) >= 2; }
-  function canAdmin() { return !!user && roleOrder(user.role) >= 3; }
+  function roleOrder(r) { return { viewer: 1, normal: 2, editor: 3, admin: 4 }[r] || 0; }
+  function canUpload() { return !!user && roleOrder(user.role) >= 2; }
+  function canEdit() { return !!user && roleOrder(user.role) >= 3; }
+  function canAdmin() { return !!user && roleOrder(user.role) >= 4; }
   function isViewer() { return !!user && roleOrder(user.role) === 1; }
 
   window.Store = {
@@ -308,6 +309,7 @@
     createUser: createUser,
     updateUser: updateUser,
     deleteUser: deleteUser,
+    canUpload: canUpload,
     canEdit: canEdit,
     canAdmin: canAdmin,
     isViewer: isViewer,

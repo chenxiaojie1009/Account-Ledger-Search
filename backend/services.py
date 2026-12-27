@@ -587,7 +587,7 @@ def restore_from_backup(db: Session, zf: zipfile.ZipFile, manifest: dict) -> Non
             role = u.get("role", "viewer")
             if username == "admin":
                 role = "admin"
-            if role not in ("viewer", "editor", "admin"):
+            if role not in ("viewer", "normal", "editor", "admin"):
                 role = "viewer"
             ph = u.get("passwordHash") or ""
             # 只接受合法 bcrypt 哈希，避免注入非法密码数据

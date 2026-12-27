@@ -1,7 +1,7 @@
 ﻿台账查找 V261227 发布说明（单端口版）—— 改动与验证说明
 =========================================================================
 
-构建标记：V261227-20261227b（/api/health 的 buildTag/capabilities 可核对）
+构建标记：V261227-20261227c（/api/health 的 buildTag/capabilities 可核对）
 本版 V261227 在 V261218 基础上修复并发布；包内只保留一个 TaizhangBackend.exe；不再打包或使用 TaizhangFrontend-*.exe 与 10500 端口。
 
 一、操作日志筛选（backend/routers/audit.py + backend/admin_web/index.html）
@@ -39,9 +39,10 @@
   启动后台.vbs：同上，打开 http://127.0.0.1:10600/admin
   停止台账.vbs：停止监听 10500~10505 与 10600 的进程（便于从旧版升级，同时清理旧 10500 前端与 10600 后端）
 - 启动脚本若发现 10600 上是旧版后端（/api/health 无 backup-jobs 能力标记），会提示先运行「停止台账.vbs」再启动，避免误连旧程序。
-- /api/health 增加 buildTag 与 capabilities（audit-filters、backup-jobs、single-port-10600、office-preview），便于核对部署版本。
+- /api/health 增加 buildTag 与 capabilities（audit-filters、backup-jobs、single-port-10600、office-preview、normal-user），便于核对部署版本。
 - 前端登录页在 10600 同源访问时会自动把服务器地址填为当前地址；其它设备访问 http://<IP>:10600/ 正常。
 - 之前三项修复全部保留：后台上传文件夹按钮事件冒泡修复、拖拽解析顶层 walk 修复+文件管理页整页拖入、三维前端查看画面 0.8 比例缩放（www/css/style.css .viewer-card）。
+- 普通用户角色（同版重打包）：ROLE_ORDER 调整为 viewer<normal<editor<admin；用户管理可创建/修改 normal（普通用户，仅查看/预览 + 上传）；/api/files 与 /api/files/raw 上传接口对 normal 开放，删除接口仍为 editor+；下载仅 editor/admin（normal 与 viewer 均不可下载原始文件）；目录 / 柜体配置 / 导入仍为 editor+，用户 / 备份 / 操作日志仍为 admin；后台普通用户只显示「文件管理」并默认进入，隐藏目录管理 / 配置 / 导入 / 用户 / 备份 / 日志入口，文件列表不显示删除按钮；普通用户可上传文件 / 文件夹 / 拖拽整页上传。验证：后端权限矩阵 34/34、后台浏览器 14/14 通过。
 - 办公文件在线预览修复（同版重打包）：office_text.sniff 按 ZIP 内部结构区分 word/document.xml、xl/workbook.xml、ppt/presentation.xml，按 OLE 流区分 Word/Excel/PPT；新增 extract_xlsx_text / extract_pptx_text 供 /text 文字兜底；后台 openFilePreview 接入 SheetJS 表格、mammoth 排版、JSZip 幻灯片文字，旧版 .doc/txt/csv 走后端抽取，旧版 .ppt/zip/未知格式明确提示下载查看。验证：后端 API 14/14、浏览器 8/8 通过（多工作表 xlsx、docx、pptx、txt、GBK csv、zip）。
 
 四、修改的源码文件
@@ -51,8 +52,13 @@
   backend/office_text.py         按真实格式识别 docx/xlsx/pptx/doc/xls/ppt，新增 xlsx/pptx 文字抽取
   backend/routers/files.py       preview_text 按真实格式分支，xlsx/pptx 文字兜底，友好错误提示
   backend/app.py                  /api/health 增加 buildTag/capabilities
-  backend/admin_web/index.html    日志筛选/分页 UI、备份进度/下载/还原提示 UI、拖拽/上传修复、Excel 表格/Word 排版/PPT 文字/文本预览
+  backend/admin_web/index.html    日志筛选/分页 UI、备份进度/下载/还原提示 UI、拖拽/上传修复、Excel 表格/Word 排版/PPT 文字/文本预览、普通用户角色选项与权限 UI
   www/css/style.css               查看画面 0.8 缩放
+  backend/security.py              ROLE_ORDER 增加 normal（viewer<normal<editor<admin）
+  backend/routers/users.py         用户角色列表增加 normal
+  backend/services.py             还原备份时接受 normal 角色
+  www/js/store.js, www/js/ui.js   角色顺序、普通用户显示与提示文案
+  server.js                        Node 备选后端同步 normal 角色
   包内 VBS 启动/停止脚本          单端口 10600 方案
 
 五、验证结果

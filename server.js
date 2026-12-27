@@ -243,7 +243,7 @@ function normalizeMime(mime, filename) {
   return map[ext] || 'application/octet-stream';
 }
 function roleAllowed(role, min) {
-  const order = { viewer: 1, editor: 2, admin: 3 };
+  const order = { viewer: 1, normal: 2, editor: 3, admin: 4 };
   return (order[role] || 0) >= (order[min] || 1);
 }
 function canDownload(user) {
@@ -921,7 +921,7 @@ async function handleApi(req, res, url) {
   }
 
   if (resource === 'files' && method === 'POST') {
-    const auth = requireAuth(req, 'editor');
+    const auth = requireAuth(req, 'normal');
     if (auth.error) return sendError(res, auth.error === '权限不足' ? 403 : 401, auth.error);
     const body = JSON.parse((await readBody(req, MAX_UPLOAD_BYTES)) || '{}');
     const cabinetId = Number(body.cabinetId);
@@ -959,7 +959,7 @@ async function handleApi(req, res, url) {
     const p = path.join(UPLOAD_DIR, file.stored_name);
     if (!fs.existsSync(p)) return sendError(res, 404, '文件不存在');
     const mode = q.download === '0' ? 'preview' : 'download';
-    if (mode === 'download' && !canDownload(user)) return sendError(res, 403, '只读用户仅可预览，不能下载原始文件');
+    if (mode === 'download' && !canDownload(user)) return sendError(res, 403, '当前账号仅可预览，不能下载原始文件');
     audit(mode === 'preview' ? 'file_view' : 'file_download', user, (mode === 'preview' ? '预览 ' : '下载 ') + file.original_name + '（' + file.id + '）', clientIp(req));
     const inline = mode === 'preview' && INLINE_MIME.has(file.mime || '');
     const mediaType = inline ? file.mime : (SAFE_MIME.has(file.mime || '') ? file.mime : 'application/octet-stream');
@@ -1079,7 +1079,7 @@ async function handleApi(req, res, url) {
     if (err) return sendError(res, 400, err);
     if (db.prepare('SELECT id FROM users WHERE username=?').get(username)) return sendError(res, 409, '用户名已存在');
     const salt = makeSalt();
-    const role = ['admin', 'editor', 'viewer'].includes(body.role) ? body.role : 'viewer';
+  const role = ['admin', 'editor', 'normal', 'viewer'].includes(body.role) ? body.role : 'viewer';
     const r = db.prepare('INSERT INTO users(username, password_hash, salt, display_name, role) VALUES(?,?,?,?,?)')
       .run(username, hashPassword(body.password, salt), salt, String(body.displayName || username).slice(0, 64), role);
     const row = db.prepare('SELECT * FROM users WHERE id=?').get(r.lastInsertRowid);
@@ -1094,7 +1094,7 @@ async function handleApi(req, res, url) {
     if (!target) return sendError(res, 404, '用户不存在');
     const body = JSON.parse((await readBody(req)) || '{}');
     if (target.username === 'admin' && body.role && body.role !== 'admin') return sendError(res, 403, '内置管理员账号角色不可修改');
-    const role = ['admin', 'editor', 'viewer'].includes(body.role) ? body.role : target.role;
+    const role = ['admin', 'editor', 'normal', 'viewer'].includes(body.role) ? body.role : target.role;
     const displayName = body.displayName != null ? String(body.displayName).slice(0, 64) : target.display_name;
     db.prepare('UPDATE users SET role=?, display_name=? WHERE id=?').run(role, displayName, id);
     const changed = ['角色->' + role];

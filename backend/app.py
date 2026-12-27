@@ -195,8 +195,8 @@ def create_app() -> FastAPI:
         # Random identity differentiates this actual API from a different program on the same port.
         return {"ok": True, "service": "taizhang-backend", "version": VERSION, "pid": os.getpid(),
                 "displayVersion": DISPLAY_VERSION,
-                "buildTag": "V261227-20261227b",
-                "capabilities": ["audit-filters", "backup-jobs", "single-port-10600", "office-preview"],
+                "buildTag": "V261227-20261227c",
+                "capabilities": ["audit-filters", "backup-jobs", "single-port-10600", "office-preview", "normal-user"],
                 "started": getattr(request.app.state, "started", 0), "probe": probe,
                 "managed": bool(request.app.state.managed_update), "identity": token if probe or request.app.state.managed_update else ""}
 

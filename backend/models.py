@@ -12,7 +12,7 @@ class User(Base):
     username = Column(String(64), unique=True, nullable=False)
     password_hash = Column(Text, nullable=False)
     display_name = Column(String(64), default='')
-    role = Column(String(16), nullable=False, default='viewer')  # viewer / editor / admin
+    role = Column(String(16), nullable=False, default='viewer')  # viewer / normal / editor / admin
     # 1 = 下次登录必须修改密码（默认管理员强制改密）
     must_change_password = Column(Integer, nullable=False, default=0)
     last_login_at = Column(DateTime, nullable=True)

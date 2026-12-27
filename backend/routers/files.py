@@ -115,7 +115,7 @@ def list_files(request: Request, cabinetId: int = Query(...), shelf: int = Query
 
 
 @router.post("")
-def upload_file(request: Request, body: UploadIn, user: User = Depends(require_role("editor")),
+def upload_file(request: Request, body: UploadIn, user: User = Depends(require_role("normal")),
                 ctx=Depends(get_active_context), db: Session = Depends(get_db)):
     err = validate_position(db, body.cabinetId, body.shelf, body.slot)
     if err:
@@ -172,7 +172,7 @@ def upload_limits(ctx=Depends(get_active_context)):
 async def upload_file_raw(request: Request,
                           cabinetId: int = Query(...), shelf: int = Query(...), slot: int = Query(...),
                           name: str = Query(...), rel: str = Query(default=""), mime: str = Query(default=""),
-                          user: User = Depends(require_role("editor")),
+    user: User = Depends(require_role("normal")),
                           ctx=Depends(get_active_context), db: Session = Depends(get_db)):
     """大文件上传：请求体就是文件原始字节（流式，不整包进内存）。
 
@@ -276,7 +276,7 @@ def download_file(request: Request, file_id: int, ticket: str = Query(default=""
     user, f = resolved
     mode = "preview" if download == "0" else "download"
     if mode == "download" and not can_download_files(user):
-        return {"ok": False, "error": "只读用户仅可预览，不能下载原始文件"}
+        return {"ok": False, "error": "当前账号仅可预览，不能下载原始文件"}
     p = config.UPLOAD_DIR / f.stored_name
     if not p.exists():
         return {"ok": False, "error": "文件不存在"}

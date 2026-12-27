@@ -296,7 +296,7 @@ def extension_blocked(filename: str) -> bool:
 
 
 # ---------------- 角色 ----------------
-ROLE_ORDER = {'viewer': 1, 'editor': 2, 'admin': 3}
+ROLE_ORDER = {'viewer': 1, 'normal': 2, 'editor': 3, 'admin': 4}
 
 
 def role_allowed(role: str, min_role: str) -> bool:
@@ -304,5 +304,5 @@ def role_allowed(role: str, min_role: str) -> bool:
 
 
 def can_download_files(user: User) -> bool:
-    """viewer 默认只能预览不能下载；editor/admin 可下载"""
+    """viewer/normal 默认只能预览不能下载；editor/admin 可下载"""
     return config.VIEWER_CAN_DOWNLOAD or role_allowed(user.role, 'editor')

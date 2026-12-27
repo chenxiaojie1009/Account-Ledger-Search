@@ -277,7 +277,7 @@
       '<div class="modal-card user-menu-card">' +
       '<div class="modal-title">' + icon('user') + '<span>当前用户</span></div>' +
       '<div class="user-menu-info"><b>' + escapeHtml(u.displayName || u.username) + '</b>' +
-      '<span>@' + escapeHtml(u.username) + ' · ' + (u.role === 'admin' ? '管理员' : u.role === 'editor' ? '编辑' : '只读') + '</span></div>' +
+        '<span>@' + escapeHtml(u.username) + ' · ' + (u.role === 'admin' ? '管理员' : u.role === 'editor' ? '编辑' : u.role === 'normal' ? '普通用户' : '只读') + '</span></div>' +
       '<div class="modal-actions" style="flex-direction:column;gap:10px">' +
       '<button class="btn btn-primary" id="menuChangePwd" type="button" style="width:100%">修改密码</button>' +
       '<button class="btn btn-ghost" id="menuLogout" type="button" style="width:100%">退出登录</button>' +
@@ -422,7 +422,7 @@
         '<button class="file-btn" data-act="view" data-id="' + f.id + '" type="button">' + ICON_EYE + '<span>查看</span></button>' +
         (f.downloadable
           ? '<a class="file-btn" href="' + escapeHtml(f.url) + '" download="' + escapeHtml(f.originalName) + '" title="下载到设备">' + ICON_DOWNLOAD + '<span>下载</span></a>'
-          : '<span class="file-btn readonly-tag" title="只读用户仅可预览，不能下载原始文件">仅预览</span>') +
+          : '<span class="file-btn readonly-tag" title="当前账号仅可预览，不能下载原始文件">仅预览</span>') +
         '</div>' +
         '</div>';
     }).join('');
@@ -463,7 +463,7 @@
       inner = '<div class="file-other"><div class="ficon">📄</div><p>该格式无法在线预览。</p>' +
         (f.downloadable
           ? '<a class="btn btn-primary" href="' + escapeHtml(f.url) + '" download="' + escapeHtml(f.originalName) + '" style="margin-top:8px">下载查看</a>'
-          : '<p style="color:var(--text-3)">只读用户仅可预览，如需下载请联系管理员</p>') +
+          : '<p style="color:var(--text-3)">当前账号仅可预览，如需下载请联系管理员</p>') +
         '</div>';
     }
     openModal(

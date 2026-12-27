@@ -13,7 +13,7 @@ from backend.security import (
 
 router = APIRouter(prefix="/api", tags=["users"])
 
-ROLES = ("admin", "editor", "viewer")
+ROLES = ("admin", "editor", "normal", "viewer")
 
 
 @router.get("/users")

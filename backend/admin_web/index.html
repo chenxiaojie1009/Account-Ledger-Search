@@ -378,6 +378,7 @@ table.data-table {
 .role-badge { display: inline-flex; align-items: center; gap: 5px; padding: 5px 12px; border-radius: 20px; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
 .role-badge.role-admin { background: rgba(79,125,249,.1); color: var(--accent-deep); }
 .role-badge.role-viewer { background: rgba(156,163,175,.12); color: #6b7280; }
+.role-badge.role-normal { background: rgba(79,125,249,.12); color: var(--accent-deep); }
 .mono { font-family: Consolas, "Courier New", monospace; font-size: 12.5px; white-space: nowrap; }
 .table-wrap { overflow-x: auto; margin-top: 12px; }
 .text-muted { color: var(--text-3); }
@@ -750,7 +751,7 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
           <input id="nuName" placeholder="用户名" class="input">
           <input id="nuDisplay" placeholder="显示名" class="input">
           <input id="nuPass" placeholder="初始密码（至少8位，含字母数字）" class="input">
-          <select id="nuRole" class="input"><option value="viewer">只读</option><option value="editor">编辑</option><option value="admin">管理员</option></select>
+<select id="nuRole" class="input"><option value="viewer">只读</option><option value="normal">普通用户（查看+上传）</option><option value="editor">编辑</option><option value="admin">管理员</option></select>
           <button id="nuAdd" class="btn btn-primary">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
             添加用户
@@ -984,11 +985,16 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
     $('#auditTab').style.display = me.role === 'admin' ? '' : 'none';
     $('#importTab').style.display = (me.role === 'editor' || me.role === 'admin') ? '' : 'none';
     $('#configTab').style.display = (me.role === 'editor' || me.role === 'admin') ? '' : 'none';
+    var dirNav = document.querySelector('.nav-item[data-tab="dir"]');
+    if (dirNav) dirNav.style.display = (me.role === 'editor' || me.role === 'admin') ? '' : 'none';
+    // 普通用户 / 只读用户只保留「文件管理」（查看 + 上传 / 仅查看），默认进入文件管理。
+    if (me.role !== 'editor' && me.role !== 'admin') curTab = 'files';
+    $('#upZone').style.display = (me.role === 'normal' || me.role === 'editor' || me.role === 'admin') ? '' : 'none';
     switchTab(curTab);
     renderDir();
     loadUploadLimits();
   }
-  function roleName(r) { return { viewer: '只读用户', editor: '编辑', admin: '管理员' }[r] || r; }
+  function roleName(r) { return { viewer: '只读用户', normal: '普通用户（查看+上传）', editor: '编辑', admin: '管理员' }[r] || r; }
 
   function login() {
     var btn = $('#loginBtn');
@@ -1050,6 +1056,7 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
       renderStats();
       renderCabTabs();
       renderShelves();
+      if (curTab === 'files') renderFileFilters();
       if (curTab === 'config') renderConfig();
     }).catch(function (e) { toast('加载目录失败：' + e.message, 'err'); });
   }
@@ -1216,8 +1223,10 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
           '<button class="btn btn-ghost btn-sm vw" data-id="' + f.id + '">预览</button>' +
           (f.downloadable
             ? '<a class="btn btn-ghost btn-sm" href="' + esc(f.url) + '" download="' + esc(f.originalName) + '">下载</a>'
-            : '<span class="role-badge role-viewer" title="只读用户仅可预览">仅预览</span>') +
-          '<button class="btn btn-danger btn-sm del" data-id="' + f.id + '">删除</button></div></div>';
+            : '<span class="role-badge role-viewer" title="当前账号仅可预览，不能下载原始文件">仅预览</span>') +
+          ((me && (me.role === 'editor' || me.role === 'admin'))
+            ? '<button class="btn btn-danger btn-sm del" data-id="' + f.id + '">删除</button>' : '') +
+          '</div></div>';
       }).join('');
       list.querySelectorAll('.vw').forEach(function (btn) {
         btn.addEventListener('click', function () {
@@ -1426,7 +1435,7 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
 
   function previewFail(body, msg) {
     body.innerHTML = '<div class="fw-msg"><div style="color:var(--danger)">' + esc(msg) + '</div>' +
-      '<div style="margin-top:6px;color:var(--text-3)">可点击下方“下载查看”使用本机 Office / WPS 打开原文件。</div></div>';
+      '<div style="margin-top:6px;color:var(--text-3)">可使用本机 Office / WPS 打开原文件查看。</div></div>';
   }
   function fetchPreviewBuffer(f) {
     return fetch(f.previewUrl || f.url || '').then(function (r) {
@@ -1461,11 +1470,11 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
           html += '</tr>';
         }
         html += '</table></div>';
-        if (rows.length > maxRows) html += '<div class="fnote">该工作表共 ' + rows.length + ' 行，仅显示前 ' + maxRows + ' 行；完整内容请下载查看。</div>';
+        if (rows.length > maxRows) html += '<div class="fnote">该工作表共 ' + rows.length + ' 行，仅显示前 ' + maxRows + ' 行；完整内容请使用原文件查看。</div>';
         html += '</div>';
       });
       if (!html) throw new Error('Excel 中没有可显示的内容');
-      if (wb.SheetNames.length > 5) html += '<div class="fnote">工作簿共 ' + wb.SheetNames.length + ' 张工作表，仅显示前 5 张；完整内容请下载查看。</div>';
+      if (wb.SheetNames.length > 5) html += '<div class="fnote">工作簿共 ' + wb.SheetNames.length + ' 张工作表，仅显示前 5 张；完整内容请使用原文件查看。</div>';
       body.innerHTML = html;
     }).catch(function (e) { previewFail(body, e.message || 'Excel 解析失败'); });
   }
@@ -1506,8 +1515,8 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
           });
         });
         return chain.then(function () {
-          body.innerHTML = html + (slideFiles.length > 100 ? '<div class="fnote">共 ' + slideFiles.length + ' 页，仅显示前 100 页；完整内容请下载查看。</div>' : '') +
-            '<div class="fnote">PPT 在线预览仅显示每页文字内容；版式、图片与动画请下载查看。</div>';
+          body.innerHTML = html + (slideFiles.length > 100 ? '<div class="fnote">共 ' + slideFiles.length + ' 页，仅显示前 100 页；完整内容请使用原文件查看。</div>' : '') +
+            '<div class="fnote">PPT 在线预览仅显示每页文字内容；版式、图片与动画请使用原文件查看。</div>';
         });
       });
     }).catch(function (e) {
@@ -1570,12 +1579,12 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
     if (kind === 'ppt') {
       var legacyPpt = ['ppt', 'pot', 'pps'].indexOf(ext) >= 0 || (ext !== 'pptx' && ext !== 'pptm' && mime === 'application/vnd.ms-powerpoint');
       if (legacyPpt) {
-        body.innerHTML = '<div class="fw-msg"><div>旧版 .ppt 文件暂不支持在线预览，请点击下方“下载查看”使用本机 Office / WPS 打开（可另存为 .pptx 后重新上传）。</div></div>';
+        body.innerHTML = '<div class="fw-msg"><div>旧版 .ppt 文件暂不支持在线预览，可使用本机 Office / WPS 打开原文件（另存为 .pptx 后重新上传即可在线预览）。</div></div>';
       } else renderAdminPpt(f, body);
       return;
     }
     if (kind === 'txt') { renderBackendText(f, body); return; }
-    body.innerHTML = '<div class="fw-msg"><div>该格式暂不支持在线预览，请点击下方“下载查看”使用本机程序打开。</div></div>';
+    body.innerHTML = '<div class="fw-msg"><div>该格式暂不支持在线预览，可使用本机程序打开原文件。</div></div>';
   }
 
   /* ---------- 用户管理 ---------- */
@@ -1588,6 +1597,7 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
           ? '<span class="role-badge role-admin">管理员（内置）</span>'
           : '<select class="role-sel" data-id="' + u.id + '">' +
             '<option value="viewer"' + (u.role === 'viewer' ? ' selected' : '') + '>只读</option>' +
+            '<option value="normal"' + (u.role === 'normal' ? ' selected' : '') + '>普通用户（查看+上传）</option>' +
             '<option value="editor"' + (u.role === 'editor' ? ' selected' : '') + '>编辑</option>' +
             '<option value="admin"' + (u.role === 'admin' ? ' selected' : '') + '>管理员</option>' +
             '</select>';
@@ -1638,6 +1648,8 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
   /* ---------- Tab 切换 ---------- */
   function switchTab(tab) {
     if (!requirePwdChanged()) return;
+    // 普通用户 / 只读用户只能访问文件管理；其余页签由角色决定，管理员额外拥有用户/备份/日志。
+    if (me && me.role !== 'editor' && me.role !== 'admin' && tab !== 'files') tab = 'files';
     curTab = tab;
     document.querySelectorAll('.nav-item').forEach(function (x) { x.classList.toggle('active', x.dataset.tab === tab); });
     ['dir','files','config','import','users','backup','audit'].forEach(function (t) {
@@ -1788,7 +1800,7 @@ code { background: var(--fill); padding: 2px 7px; border-radius: 5px; font-size:
   // 上传区
   var upZone = $('#upZone'), upInput = $('#upInput'), upDirInput = $('#upDirInput');
   function canUploadFiles() {
-    return !!(me && (me.role === 'editor' || me.role === 'admin'));
+    return !!(me && (me.role === 'normal' || me.role === 'editor' || me.role === 'admin'));
   }
   function isFileDrag(e) {
     var dt = e.dataTransfer;
